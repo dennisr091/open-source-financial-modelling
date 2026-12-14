@@ -55,23 +55,69 @@ def load_byo_parquet(pattern: str | Path, *, survivorship_free: bool) -> pl.Data
     return panel
 
 
+class VendorDataWarning(UserWarning):
+    """Emitted when vendor bars had to be repaired or dropped before validation."""
+
+
+def _repair_vendor_bars(bars: pl.DataFrame, source: str) -> pl.DataFrame:
+    """Drop unusable rows and widen high/low to cover open/close, with a warning.
+
+    Free vendors (Yahoo's adjusted bars in particular) ship rows whose high is below
+    the open or close, or whose low is above them, and occasional empty or zero rows.
+    Only close and volume drive the baseline features; high/low are widened rather
+    than the row dropped, so the close series stays complete.
+    """
+    prices = ("open", "high", "low", "close")
+    usable = pl.all_horizontal(
+        *[pl.col(c).is_not_null() & pl.col(c).is_finite() & (pl.col(c) > 0) for c in prices],
+        pl.col("volume").is_not_null() & pl.col("volume").is_finite() & (pl.col("volume") >= 0),
+    )
+    kept = bars.filter(usable)
+    dropped = bars.height - kept.height
+    high_bound = pl.max_horizontal("open", "close")
+    low_bound = pl.min_horizontal("open", "close")
+    bad = (pl.col("high") < high_bound) | (pl.col("low") > low_bound)
+    broken = kept.filter(bad)
+    repaired = kept.with_columns(
+        pl.max_horizontal("high", "open", "close").alias("high"),
+        pl.min_horizontal("low", "open", "close").alias("low"),
+    )
+    if dropped or broken.height:
+        symbols = sorted(set(broken["symbol"].to_list()))
+        shown = ", ".join(symbols[:10]) + (" …" if len(symbols) > 10 else "")
+        warnings.warn(
+            f"{source}: dropped {dropped} unusable rows and widened high/low on "
+            f"{broken.height} rows to cover open/close" + (f" ({shown})" if symbols else ""),
+            VendorDataWarning,
+            stacklevel=3,
+        )
+    return repaired
+
+
 def from_daily_bars(
     bars: pl.DataFrame,
     *,
     publication_lag: timedelta = timedelta(hours=21),
     survivorship_free: bool,
     source: str = "external",
+    repair_ohlc: bool = False,
 ) -> pl.DataFrame:
     """Convert ``symbol, date, open, high, low, close, volume`` bars to the standard schema.
 
     ``known_at`` is set to ``date + publication_lag`` (UTC); the last row of each
     symbol is *not* marked delisted, since a missing future is not evidence of
     delisting.
+
+    By default only floating-point ties are repaired and any other OHLC
+    inconsistency fails validation. ``repair_ohlc=True`` (used for free vendor
+    feeds) drops unusable rows and widens high/low, emitting a VendorDataWarning.
     """
     required = ("symbol", "date", "open", "high", "low", "close", "volume")
     missing = [c for c in required if c not in bars.columns]
     if missing:
         raise DataValidationError(f"missing columns: {missing}")
+    if repair_ohlc:
+        bars = _repair_vendor_bars(bars, source)
     high_bound = pl.max_horizontal("open", "close")
     low_bound = pl.min_horizontal("open", "close")
     tolerance = (
@@ -145,7 +191,9 @@ def fetch_yfinance(symbols: list[str], start: date, end: date) -> pl.DataFrame: 
         raise ValueError(f"Yahoo Finance returned no data for configured symbols: {symbols}")
     if missing:
         raise ValueError(f"Yahoo Finance returned no data for configured symbols: {missing}")
-    return from_daily_bars(pl.concat(frames), survivorship_free=False, source="Yahoo Finance")
+    return from_daily_bars(
+        pl.concat(frames), survivorship_free=False, source="Yahoo Finance", repair_ohlc=True
+    )
 
 
 def sec_edgar_companyfacts_url(cik: int) -> str:
