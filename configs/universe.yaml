@@ -7,8 +7,11 @@
 # filtered with `known_at <= as_of`, which makes restatements and late prints safe.
 
 source:
-  # synthetic | parquet | yfinance   (yfinance requires the `public-data` extra and
-  # triggers a SurvivorshipBiasWarning because it omits delisted symbols)
+  # synthetic | parquet | yfinance | tiingo
+  #   yfinance requires the `public-data` extra and triggers a SurvivorshipBiasWarning
+  #   because it omits delisted symbols and the screener uses today's listings.
+  #   tiingo includes delisted symbols and point-in-time membership (settings in the
+  #   `tiingo:` block below; needs TIINGO_API_KEY). It ignores `screener` and `symbols`.
   kind: yfinance
   parquet_glob: data/raw/*.parquet
   screener:
@@ -21,6 +24,31 @@ source:
   start_date: "2015-01-02"
   # Inclusive; null means through the latest completed data available.
   end_date: null
+
+# Used only when source.kind is tiingo. See README: "Delisted stocks with Tiingo".
+tiingo:
+  # Environment variable holding the key. Never put the key itself in this file.
+  api_key_env: TIINGO_API_KEY
+  # Listing table and per-symbol bars are cached here (git-ignored).
+  cache_dir: data/raw/tiingo
+  exchanges: [NYSE, NASDAQ, NYSE MKT, AMEX, NYSE ARCA]
+  # Hash-sampled from every US common stock listed at any time in the date range, so
+  # delisted companies are included in proportion. Free plan: 500 unique symbols/month.
+  max_symbols: 450
+  sample_seed: 20240101
+  # A listing that ended within this many days of Tiingo's latest session is still alive.
+  delisting_grace_days: 7
+  # Seconds between price requests (raise it if Tiingo returns HTTP 429).
+  request_pause_s: 0.0
+  delisting_return:
+    # Tiingo has no delisting returns. A final unadjusted close below the threshold is
+    # treated as performance-related (bankruptcy, exchange delisting) and loses 30%
+    # after the last trade (Shumway 1997); other delistings (mergers, SPAC liquidations)
+    # end at the last price. A CSV with columns symbol,delisting_return overrides both.
+    low_price_threshold: 2.0
+    performance_return: -0.30
+    other_return: 0.0
+    overrides_csv: null
 
 synthetic:
   seed: 20240101

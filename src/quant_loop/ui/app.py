@@ -571,6 +571,13 @@ def tab_shadow(ctx: AppContext) -> None:
             warning + "Treat results as exploratory, not survivorship-bias-free.",
             icon=":material/warning:",
         )
+    elif source.kind == "tiingo":
+        st.info(
+            "Tiingo data includes delisted stocks, each with a terminal delisting return, and "
+            "each stock is in the universe only while it was listed. Delisting returns are "
+            "estimated, and prices are adjusted with current information.",
+            icon=":material/info:",
+        )
     container = ContainerRunner(ctx.agent_cfg.sandbox)
     inf = ShadowInference(
         ctx.registry,
@@ -688,6 +695,11 @@ def main() -> None:
         st.caption(
             "Research only. Not financial advice. Forecasts use Yahoo Finance data and "
             "may be survivorship-biased."
+        )
+    elif ctx.cfg.universe.source.kind == "tiingo":
+        st.caption(
+            "Research only. Not financial advice. Forecasts use Tiingo data, including "
+            "delisted stocks."
         )
     else:
         st.caption(

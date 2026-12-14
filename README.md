@@ -136,7 +136,57 @@ uv run quant-loop ui --registry artifacts/registry-openbb
 
 Changing the configured symbols to a screener's current results does not make that
 historical universe point-in-time. For unbiased historical evaluation, the screener must
-provide dated historical membership, including removed and delisted tickers.
+provide dated historical membership, including removed and delisted tickers. The `tiingo`
+source below does that.
+
+### Delisted stocks with Tiingo (survivorship-bias-free universe)
+
+Yahoo and the OpenBB screen only know today's listings, so a backtest on them never holds a
+company that later went bankrupt or was taken over. That flatters the results. The `tiingo`
+source fixes this:
+
+- **Who is in the universe.** Tiingo's public listing table gives every US common stock's
+  first and last trading day, including delisted ones. quant-loop samples `max_symbols` of
+  every stock listed at any time in your date range, by hashing the ticker. The sample never
+  looks at prices, size or whether a company survived, so dead companies are included in
+  their natural proportion (about 40% of names since 2015). Each stock is in the panel only
+  between its listing and delisting dates.
+- **What happens at delisting.** A stock that delisted gets one final row (`is_delisted`
+  true) on the next weekday after its last trade, so any open position takes the delisting
+  return and is then closed. Tiingo has no delisting returns, so they are estimated: a last
+  unadjusted close under $2 counts as a failure and loses another 30% (Shumway 1997); other
+  delistings (mergers, SPAC liquidations) end at the last price. If you have exact returns
+  (e.g. CRSP `DLRET`), put them in a CSV with columns `symbol,delisting_return` and set
+  `tiingo.delisting_return.overrides_csv`.
+- **Warnings.** No `SurvivorshipBiasWarning` is raised when every sampled stock has data
+  through its listing or delisting. If some are missing or stop early, the warning names them.
+
+Get a free API key at [tiingo.com](https://www.tiingo.com) (the free plan allows 500 unique
+symbols a month, so `max_symbols` defaults to 450). Keep the key outside the repository,
+never in `universe.yaml`: open `~/.config/quant-loop/tiingo.env` in an editor (so the key does
+not land in your shell history), add the line `export TIINGO_API_KEY=your-key`, save it, and
+make it private:
+
+```bash
+chmod 600 ~/.config/quant-loop/tiingo.env
+```
+
+Then set `source.kind: tiingo` in `configs/universe.yaml` (the `tiingo:` block holds the
+settings) and use a fresh registry:
+
+```bash
+source ~/.config/quant-loop/tiingo.env
+uv run quant-loop baseline --registry artifacts/registry-tiingo
+```
+
+The listing table and every stock's prices are cached under `data/raw/tiingo/` (git-ignored).
+Delisted stocks are never downloaded again, and live ones are topped up with only the new
+days, so later runs need few requests and a run that hits Tiingo's limit (HTTP 429) can
+simply be repeated later. `data/raw/tiingo/membership.parquet` lists who was in the
+universe and when. Known limits: a ticker that was later reused by another company is served
+only for its current holder, so the older company is left out (a warning says how many);
+prices are adjusted with current information, as with Yahoo; and the sample is random, not
+the largest companies, because Tiingo has no historical market caps.
 
 ### Local LLM (optional, for the autonomous loop)
 
@@ -288,8 +338,9 @@ prices leave your machine.
 - [x] **Phase 5:** shadow-mode inference, plus drift monitoring (rolling rank IC and PSI)
 - [x] **Phase 6:** plain-language model interpreter (template, or an optional local LLM
   with a hallucination guard) and a local Streamlit interface
-- [ ] Next: real-data adapters with delisting coverage, fundamentals with filing-date PIT,
-  and multi-horizon targets
+- [x] Real-data adapter with delisted stocks, terminal delisting returns and point-in-time
+  membership (Tiingo)
+- [ ] Next: fundamentals with filing-date PIT, and multi-horizon targets
 
 ## Contributing
 
