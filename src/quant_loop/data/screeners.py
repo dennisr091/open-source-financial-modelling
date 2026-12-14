@@ -13,8 +13,7 @@ def openbb_nasdaq_symbols(config: ScreenerConfig) -> list[str]:
         from openbb import obb
     except ImportError as exc:
         raise ImportError(
-            "install the optional OpenBB screener extra: "
-            "uv sync --extra openbb-screener"
+            "install the optional OpenBB screener extra: uv sync --extra openbb-screener"
         ) from exc
 
     namespace = "nasdaq"

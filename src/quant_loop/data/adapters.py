@@ -74,13 +74,16 @@ def from_daily_bars(
         raise DataValidationError(f"missing columns: {missing}")
     high_bound = pl.max_horizontal("open", "close")
     low_bound = pl.min_horizontal("open", "close")
-    tolerance = pl.max_horizontal(
-        pl.col("open").abs(),
-        pl.col("high").abs(),
-        pl.col("low").abs(),
-        pl.col("close").abs(),
-        pl.lit(1.0),
-    ) * 1e-12
+    tolerance = (
+        pl.max_horizontal(
+            pl.col("open").abs(),
+            pl.col("high").abs(),
+            pl.col("low").abs(),
+            pl.col("close").abs(),
+            pl.lit(1.0),
+        )
+        * 1e-12
+    )
     # Adjusted vendor bars can differ by a few floating-point ULPs at OHLC ties.
     bars = bars.with_columns(
         pl.when((pl.col("high") < high_bound) & ((high_bound - pl.col("high")) <= tolerance))

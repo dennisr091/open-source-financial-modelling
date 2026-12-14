@@ -116,7 +116,7 @@ pretty = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["lightgbm.*", "sklearn.*", "mlflow.*", "optuna.*", "yfinance.*", "pyarrow.*", "altair.*"]
+module = ["lightgbm.*", "sklearn.*", "mlflow.*", "optuna.*", "yfinance.*", "openbb.*", "pyarrow.*", "altair.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest

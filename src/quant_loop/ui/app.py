@@ -556,9 +556,7 @@ def tab_shadow(ctx: AppContext) -> None:
     st.caption(TAB_INTRO["shadow"])
     st.markdown("Shadow mode writes forecasts to local files only. **No orders are placed.**")
     source = ctx.cfg.universe.source
-    st.caption(
-        f"Data source: {source.kind} · Latest price date: {ctx.panel['date'].max()!s}"
-    )
+    st.caption(f"Data source: {source.kind} · Latest price date: {ctx.panel['date'].max()!s}")
     if source.kind == "yfinance":
         warning = (
             "Yahoo Finance may omit delisted stocks and uses prices adjusted with current "
@@ -693,8 +691,7 @@ def main() -> None:
         )
     else:
         st.caption(
-            f"Research only. Not financial advice. "
-            f"Data source: {ctx.cfg.universe.source.kind}."
+            f"Research only. Not financial advice. Data source: {ctx.cfg.universe.source.kind}."
         )
     t0, t1, t2, t3, t4 = st.tabs(
         [
