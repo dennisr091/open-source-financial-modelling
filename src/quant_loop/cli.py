@@ -12,11 +12,18 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+import polars as pl
 import yaml
 
 from quant_loop import __version__
 
-CONFIG_FILES = ("universe.yaml", "evaluation.yaml", "promotion_gates.yaml", "agent.yaml")
+CONFIG_FILES = (
+    "universe.yaml",
+    "evaluation.yaml",
+    "promotion_gates.yaml",
+    "agent.yaml",
+    "monitoring.yaml",
+)
 
 
 def _doctor(config_dir: Path) -> int:
@@ -105,6 +112,54 @@ def _loop(args: argparse.Namespace) -> int:
     return 0
 
 
+def _shadow(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from quant_loop.agent.config import AgentConfig
+    from quant_loop.agent.runner import ContainerRunner
+    from quant_loop.core.data_pit import make_target
+    from quant_loop.pipeline import Configs, load_panel
+    from quant_loop.production.inference import ShadowInference
+    from quant_loop.production.monitor import MonitoringConfig, maybe_rollback, run_monitoring
+    from quant_loop.registry.store import ModelRegistry
+
+    cfg = Configs.load(args.config_dir)
+    mon = MonitoringConfig.from_yaml(args.config_dir / "monitoring.yaml")
+    agent_cfg = AgentConfig.from_yaml(args.config_dir / "agent.yaml")
+    registry = ModelRegistry(args.registry)
+    container = ContainerRunner(agent_cfg.sandbox)
+    inference = ShadowInference(
+        registry,
+        mon.shadow.output_dir,
+        runner=container if container.available() else None,
+        filters=cfg.universe.filters,
+        quantile=mon.shadow.quantile,
+    )
+    panel = load_panel(cfg.universe)
+    if args.as_of:
+        cutoff = datetime.fromisoformat(args.as_of).replace(hour=23, tzinfo=UTC)
+        panel = panel.filter(pl.col("known_at") <= cutoff)
+    fc = inference.forecast(panel)
+    day = str(fc["date"].max())
+    print(f"[shadow] {fc.height} forecasts for {day} from {fc['model'][0]} (no orders placed)")
+    top = fc.sort("prediction", descending=True).select("symbol", "prediction", "bucket")
+    with pl.Config(tbl_rows=10):
+        print(pl.concat([top.head(5), top.tail(5)]))
+    if args.monitor_reference_end:
+        ref_end = datetime.fromisoformat(args.monitor_reference_end).date()
+        report = run_monitoring(
+            registry, inference, panel, make_target(panel, cfg.evaluation.target), ref_end, mon,
+            alerts_path=Path(mon.shadow.output_dir) / "alerts.jsonl",
+        )  # fmt: skip
+        print(f"[monitor] rolling IC={report.rolling_ic_last} alerts={len(report.alerts)}")
+        for a in report.alerts:
+            print(f"  {a.level.upper():8s} {a.message}")
+        restored = maybe_rollback(report, registry, mon)
+        if restored:
+            print(f"[monitor] rolled back to {restored}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="quant-loop",
@@ -130,6 +185,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="run candidates in a local subprocess (NO isolation; trusted demos only)",
     )
 
+    sh = sub.add_parser("shadow", help="generate shadow-mode forecasts (+ optional monitoring)")
+    sh.add_argument("--config-dir", type=Path, default=Path("configs"))
+    sh.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
+    sh.add_argument("--as-of", default=None, help="ISO date; only data known by then is used")
+    sh.add_argument(
+        "--monitor-reference-end", default=None, help="ISO date ending the PSI reference"
+    )
+
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return _doctor(args.config_dir)
@@ -137,6 +200,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _baseline(args.config_dir, args.registry)
     if args.command == "loop":
         return _loop(args)
+    if args.command == "shadow":
+        return _shadow(args)
     parser.print_help()
     return 0
 

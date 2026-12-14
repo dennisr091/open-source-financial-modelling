@@ -1,0 +1,24 @@
+# Shadow-mode monitoring. Consumed by production/monitor.py (Phase 5).
+# quant-loop never places orders: forecasts are written to local files only.
+
+shadow:
+  output_dir: artifacts/shadow_forecasts
+  quantile: 0.2             # long/short buckets reported alongside raw predictions
+
+rolling_ic:
+  window_days: 20
+  # Alert when the 20-day rolling rank IC stays below the floor for this many
+  # consecutive days.
+  floor: -0.02
+  consecutive_days: 10
+
+drift:
+  psi_bins: 10
+  psi_warn: 0.10
+  psi_alert: 0.25
+  reference_days: 252       # trailing window used as the reference distribution
+  current_days: 20
+
+rollback:
+  # When true, a critical alert retires the champion and reinstates the previous one.
+  auto_rollback: false
