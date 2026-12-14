@@ -38,6 +38,24 @@ def _doctor(config_dir: Path) -> int:
     return 0 if ok else 1
 
 
+def _baseline(config_dir: Path, registry_dir: Path) -> int:
+    from quant_loop.pipeline import Configs, run_baselines
+    from quant_loop.registry.store import ModelRegistry
+
+    cfg = Configs.load(config_dir)
+    registry = ModelRegistry(registry_dir)
+    results = run_baselines(cfg, registry)
+    for name, res in results.items():
+        m = res.metrics
+        print(
+            f"{name:20s} IC={m.mean_oos_ic:+.4f} ICIR={m.ic_ir:+.3f} "
+            f"netSR={m.net_sharpe:+.3f} MDD={m.max_drawdown:.3f} TO={m.daily_turnover:.3f}"
+        )
+    champ = registry.champion()
+    print(f"champion: {champ.name if champ else None}  (tracking: {registry.tracking_uri})")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="quant-loop",
@@ -48,9 +66,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     doctor = sub.add_parser("doctor", help="validate configs and detect sandbox engines")
     doctor.add_argument("--config-dir", type=Path, default=Path("configs"))
 
+    base = sub.add_parser("baseline", help="evaluate frozen baselines and log them to MLflow")
+    base.add_argument("--config-dir", type=Path, default=Path("configs"))
+    base.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
+
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return _doctor(args.config_dir)
+    if args.command == "baseline":
+        return _baseline(args.config_dir, args.registry)
     parser.print_help()
     return 0
 

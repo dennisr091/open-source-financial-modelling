@@ -53,9 +53,14 @@ class FeaturePlugin(Protocol):
     enforced by the future-perturbation canary.
     """
 
-    name: str
-    required_columns: tuple[str, ...]
-    max_lookback_days: int
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def required_columns(self) -> tuple[str, ...]: ...
+
+    @property
+    def max_lookback_days(self) -> int: ...
 
     def compute(self, df: pl.DataFrame) -> pl.DataFrame: ...
 
