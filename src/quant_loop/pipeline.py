@@ -169,6 +169,7 @@ def log_and_register(
     promote_as: str | None = None,
     report: Any = None,
     texts: dict[str, str] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> str:
     """Log to MLflow, persist the fitted model, optionally promote."""
     run_id: str = registry.log_experiment(
@@ -189,7 +190,7 @@ def log_and_register(
             result.feature_names,
             result.model_kind,
             role=promote_as,
-            extra={"model_path": str(model_path), **result.metric_dict()},
+            extra={"model_path": str(model_path), **result.metric_dict(), **(extra or {})},
         )
     return run_id
 

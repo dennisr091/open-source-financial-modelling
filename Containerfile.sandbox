@@ -1,0 +1,33 @@
+# Isolated runtime for LLM-generated FeaturePlugin candidates.
+#
+# Build (rootless Podman by default; Docker Engine works the same way):
+#   podman build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
+#
+# The runner (src/quant_loop/agent/runner.py) always adds, at run time:
+#   --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges
+#   --memory/--memory-swap, --cpus, --pids-limit, --user=65534:65534,
+#   a small noexec /tmp tmpfs, the quant_loop package mounted read-only,
+#   the candidate file and PIT input panels read-only, and one writable /sandbox/out.
+# The holdout vault and the snapshot store are never mounted.
+
+FROM docker.io/library/python:3.12-slim
+
+# Only what candidate code may use. Pinned to match uv.lock.
+RUN pip install --no-cache-dir --disable-pip-version-check \
+        "polars==2.2.0" "numpy==2.5.5" "pyarrow==26.0.1" \
+    && rm -rf /root/.cache
+
+# Minimal entry module baked in; the runner overlays the trusted package read-only.
+COPY src/quant_loop/__init__.py src/quant_loop/py.typed \
+     /usr/local/lib/python3.12/site-packages/quant_loop/
+COPY src/quant_loop/agent/__init__.py src/quant_loop/agent/sandbox_entry.py \
+     /usr/local/lib/python3.12/site-packages/quant_loop/agent/
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    POLARS_MAX_THREADS=1
+
+WORKDIR /sandbox
+USER 65534:65534
+
+ENTRYPOINT ["python", "-I", "-m", "quant_loop.agent.sandbox_entry"]

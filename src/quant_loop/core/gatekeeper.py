@@ -111,19 +111,33 @@ def _plugin_input(panel: pl.DataFrame) -> pl.DataFrame:
     return panel.select(cols).sort(KEY_COLUMNS)
 
 
-def run_plugin(plugin: FeaturePlugin, panel: pl.DataFrame) -> pl.DataFrame:
-    """Run a plugin on PIT columns and enforce its output contract."""
-    out = plugin.compute(_plugin_input(panel))
+def plugin_input(panel: pl.DataFrame) -> pl.DataFrame:
+    """Only point-in-time columns are visible to plugins, never targets."""
+    return _plugin_input(panel)
+
+
+def check_plugin_output(name: str, out: object) -> pl.DataFrame:
+    """Enforce the FeaturePlugin output contract on (possibly untrusted) output."""
     if not isinstance(out, pl.DataFrame):
-        raise TypeError(f"{plugin.name}: compute() must return a polars DataFrame")
+        raise TypeError(f"{name}: compute() must return a polars DataFrame")
     if tuple(out.columns[:2]) != KEY_COLUMNS or len(out.columns) < 3:
-        raise ValueError(f"{plugin.name}: output must be ['symbol', 'date', <features>...]")
+        raise ValueError(f"{name}: output must be ['symbol', 'date', <features>...]")
     forbidden = set(out.columns[2:]) & (set(PANEL_COLUMNS) | set(TARGET_COLUMNS))
     if forbidden:
-        raise ValueError(f"{plugin.name}: output re-emits input/target columns {forbidden}")
+        raise ValueError(f"{name}: output re-emits input/target columns {forbidden}")
     if out.select(pl.struct(KEY_COLUMNS).is_duplicated().any()).item():
-        raise ValueError(f"{plugin.name}: duplicate (symbol, date) rows in output")
+        raise ValueError(f"{name}: duplicate (symbol, date) rows in output")
+    numeric = [
+        c for c in out.columns[2:] if out.schema[c].is_numeric() or out.schema[c] == pl.Boolean
+    ]
+    if len(numeric) != len(out.columns) - 2:
+        raise TypeError(f"{name}: feature columns must be numeric")
     return out.sort(KEY_COLUMNS)
+
+
+def run_plugin(plugin: FeaturePlugin, panel: pl.DataFrame) -> pl.DataFrame:
+    """Run a plugin in-process on PIT columns and enforce its output contract."""
+    return check_plugin_output(plugin.name, plugin.compute(_plugin_input(panel)))
 
 
 def _perturb_after(panel: pl.DataFrame, cutoff: date, rng: np.random.Generator) -> pl.DataFrame:
@@ -164,6 +178,50 @@ def _frames_equal_upto(a: pl.DataFrame, b: pl.DataFrame, cutoff: date) -> list[s
     return problems
 
 
+def canary_cutoffs(
+    panel: pl.DataFrame, max_lookback_days: int, n_cutoffs: int, rng: np.random.Generator
+) -> tuple[date, ...]:
+    """Random interior cutoffs: after the lookback warm-up, before the final 5% of dates."""
+    dates = panel["date"].unique().sort().to_list()
+    lo = min(max(max_lookback_days, 1), max(len(dates) - 2, 0))
+    hi = max(lo + 1, int(len(dates) * 0.95))
+    pool = dates[lo:hi]
+    if not pool:
+        return ()
+    k = min(n_cutoffs, len(pool))
+    return tuple(sorted(pool[i] for i in rng.choice(len(pool), size=k, replace=False)))
+
+
+def make_canary_inputs(
+    panel: pl.DataFrame, max_lookback_days: int, n_cutoffs: int = 5, seed: int = 0
+) -> tuple[tuple[date, ...], list[pl.DataFrame]]:
+    """Cutoffs and the matching future-perturbed PIT panels (computed on the trusted host)."""
+    rng = np.random.default_rng(seed)
+    base = _plugin_input(panel)
+    cutoffs = canary_cutoffs(base, max_lookback_days, n_cutoffs, rng)
+    return cutoffs, [_perturb_after(base, c, rng) for c in cutoffs]
+
+
+def canary_from_outputs(
+    name: str,
+    cutoffs: tuple[date, ...],
+    base_output: pl.DataFrame,
+    perturbed_outputs: list[pl.DataFrame | Exception],
+) -> CanaryResult:
+    """Compare base vs perturbed outputs (all comparisons run on the trusted host)."""
+    if not cutoffs:
+        return CanaryResult(name, (), ("not enough dates to run the canary",))
+    failures: list[str] = []
+    for cutoff, out in zip(cutoffs, perturbed_outputs, strict=True):
+        if isinstance(out, Exception):
+            failures.append(f"cutoff {cutoff}: compute() failed on perturbed data: {out!r}")
+            continue
+        failures.extend(
+            f"cutoff {cutoff}: {p}" for p in _frames_equal_upto(base_output, out, cutoff)
+        )
+    return CanaryResult(name, cutoffs, tuple(failures))
+
+
 def future_perturbation_canary(
     plugin: FeaturePlugin,
     panel: pl.DataFrame,
@@ -172,33 +230,23 @@ def future_perturbation_canary(
 ) -> CanaryResult:
     """Fail if any output on or before a random cutoff ``t`` changes when rows after ``t`` mutate.
 
-    Cutoffs are drawn uniformly from the interior of the date range (after the
-    plugin's lookback warm-up, before the final 5% of dates).
+    In-process variant for trusted plugins and tests. The autonomous loop uses
+    :func:`make_canary_inputs` / :func:`canary_from_outputs` around the sandbox.
     """
-    rng = np.random.default_rng(seed)
-    dates = panel["date"].unique().sort().to_list()
-    lo = min(max(plugin.max_lookback_days, 1), max(len(dates) - 2, 0))
-    hi = max(lo + 1, int(len(dates) * 0.95))
-    pool = dates[lo:hi]
-    if not pool:
+    cutoffs, perturbed = make_canary_inputs(panel, plugin.max_lookback_days, n_cutoffs, seed)
+    if not cutoffs:
         return CanaryResult(plugin.name, (), ("not enough dates to run the canary",))
-    k = min(n_cutoffs, len(pool))
-    cutoffs = tuple(sorted(pool[i] for i in rng.choice(len(pool), size=k, replace=False)))
     try:
         base = run_plugin(plugin, panel)
     except Exception as exc:  # untrusted code: any failure is a canary failure
         return CanaryResult(plugin.name, cutoffs, (f"compute() raised: {exc!r}",))
-    failures: list[str] = []
-    for cutoff in cutoffs:
+    outs: list[pl.DataFrame | Exception] = []
+    for p in perturbed:
         try:
-            perturbed = run_plugin(plugin, _perturb_after(panel, cutoff, rng))
+            outs.append(run_plugin(plugin, p))
         except Exception as exc:
-            failures.append(f"cutoff {cutoff}: compute() raised on perturbed data: {exc!r}")
-            continue
-        failures.extend(
-            f"cutoff {cutoff}: {p}" for p in _frames_equal_upto(base, perturbed, cutoff)
-        )
-    return CanaryResult(plugin.name, cutoffs, tuple(failures))
+            outs.append(exc)
+    return canary_from_outputs(plugin.name, cutoffs, base, outs)
 
 
 # --------------------------------------------------------------------------- correlation

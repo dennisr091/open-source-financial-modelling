@@ -56,6 +56,55 @@ def _baseline(config_dir: Path, registry_dir: Path) -> int:
     return 0
 
 
+def _loop(args: argparse.Namespace) -> int:
+    from quant_loop.agent.config import AgentConfig
+    from quant_loop.agent.loop import IterationOutcome, ResearchLoop
+    from quant_loop.agent.memory import ExperimentMemory
+    from quant_loop.agent.proposer import make_proposer
+    from quant_loop.agent.runner import CandidateRunner, ContainerRunner, UnsafeLocalRunner
+    from quant_loop.pipeline import Configs, load_panel
+    from quant_loop.registry.store import ModelRegistry
+
+    cfg = Configs.load(args.config_dir)
+    agent_cfg = AgentConfig.from_yaml(args.config_dir / "agent.yaml")
+    runner: CandidateRunner
+    if args.unsafe_local_runner:
+        print("WARNING: --unsafe-local-runner executes generated code WITHOUT isolation.")
+        runner = UnsafeLocalRunner(
+            timeout_s=agent_cfg.sandbox.timeout_s, i_understand_this_is_not_a_sandbox=True
+        )
+    else:
+        container = ContainerRunner(agent_cfg.sandbox)
+        if not container.available():
+            print(
+                f"sandbox image {agent_cfg.sandbox.image!r} not available for "
+                f"{agent_cfg.sandbox.engine}. Build it with:\n  {agent_cfg.sandbox.engine} build "
+                f"-f Containerfile.sandbox -t {agent_cfg.sandbox.image} ."
+            )
+            return 2
+        runner = container
+
+    def show(o: IterationOutcome) -> None:
+        why = f" - {o.reasons[0][:120]}" if o.reasons else ""
+        print(f"#{o.iteration:04d} {o.candidate:28s} {o.status:9s} [{o.stage}]{why}")
+
+    loop = ResearchLoop(
+        cfg,
+        agent_cfg,
+        ModelRegistry(args.registry),
+        ExperimentMemory(args.workspace / agent_cfg.paths.memory_db),
+        runner,
+        make_proposer(agent_cfg.proposer),
+        load_panel(cfg.universe),
+        workspace_root=args.workspace,
+        on_event=show,
+    )
+    loop.run(args.iterations)
+    champ = loop.registry.champion()
+    print(f"champion: {champ.name if champ else None}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="quant-loop",
@@ -70,11 +119,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     base.add_argument("--config-dir", type=Path, default=Path("configs"))
     base.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
 
+    lp = sub.add_parser("loop", help="run the autonomous research loop")
+    lp.add_argument("--config-dir", type=Path, default=Path("configs"))
+    lp.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
+    lp.add_argument("--workspace", type=Path, default=Path("."))
+    lp.add_argument("--iterations", type=int, default=None)
+    lp.add_argument(
+        "--unsafe-local-runner",
+        action="store_true",
+        help="run candidates in a local subprocess (NO isolation; trusted demos only)",
+    )
+
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return _doctor(args.config_dir)
     if args.command == "baseline":
         return _baseline(args.config_dir, args.registry)
+    if args.command == "loop":
+        return _loop(args)
     parser.print_help()
     return 0
 
