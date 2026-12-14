@@ -77,6 +77,13 @@ _GLOSSARY: tuple[tuple[str, str], ...] = (
     (r"^vol_(\d+)$", "volatility: how much the daily price has bounced around over {0} days"),
     (r"^log_dvol_(\d+)$", "liquidity/size: the average value traded per day over {0} days"),
     (r"^amihud_(\d+)$", "illiquidity: price move per dollar traded ({0}-day average)"),
+    # fundamentals from SEC filings, used only from the day after each filing
+    (r"^earnings_yield$", "earnings yield: the last 12 months' profit divided by market value"),
+    (r"^book_to_market$", "book-to-market (value): shareholders' equity divided by market value"),
+    (r"^gross_profitability$",
+     "gross profitability: last 12 months' gross profit per dollar of assets"),
+    (r"^asset_growth$", "asset growth: how much total assets grew over the past year"),
+    (r"^accruals$", "accruals: profit not backed by operating cash flow, relative to total assets"),
 )  # fmt: skip
 
 

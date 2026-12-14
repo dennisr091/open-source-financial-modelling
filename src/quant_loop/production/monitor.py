@@ -235,7 +235,7 @@ def run_monitoring(
         ic = rolling_rank_ic(forecasts, labeled_panel, cfg.rolling_ic.window_days)
     else:
         ic = pl.DataFrame(schema={"date": pl.Date, "ic": pl.Float64, "rolling_ic": pl.Float64})
-    feats = compute_model_features(panel, champ, inference.runner)
+    feats = compute_model_features(panel, champ, inference.runner, inference.fundamentals)
     psi = feature_psi(feats, champ.feature_names, reference_end, cfg.drift)
     report = assess_health(champ.name, ic, psi, cfg)
     if alerts_path is not None:

@@ -1,0 +1,25 @@
+# Point-in-time fundamentals from SEC EDGAR company facts (free, US filers only).
+#
+# Every value is dated by its filing: it becomes visible at the end of its `filed` day (UTC),
+# so the first daily row that can use it is the next trading day. Never by period end.
+# Requests identify themselves as 'quant-loop research <contact>', with the contact read from
+# the SEC_USER_AGENT environment variable (see README).
+
+# Add the fundamental features to `quant-loop baseline` (or pass --fundamentals).
+enabled: false
+
+sec:
+  # Cached company_tickers.json and companyfacts JSON (git-ignored).
+  cache_dir: data/raw/sec
+  # SEC's fair-access limit is 10 requests/second.
+  max_requests_per_second: 8
+  companyfacts_max_age_hours: 24
+  tickers_max_age_hours: 168
+  timeout_s: 30
+
+# A ratio is left empty when its newest fiscal period ended longer ago than this.
+max_staleness_days: 270
+
+# Put reported share counts on the same split basis as Yahoo's split-adjusted prices.
+# Turn off for bring-your-own panels with unadjusted prices.
+adjust_shares_for_splits: true

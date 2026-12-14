@@ -23,6 +23,7 @@ CONFIG_FILES = (
     "promotion_gates.yaml",
     "agent.yaml",
     "monitoring.yaml",
+    "fundamentals.yaml",
 )
 
 
@@ -49,13 +50,32 @@ def _doctor(config_dir: Path) -> int:
     return 0 if ok else 1
 
 
-def _baseline(config_dir: Path, registry_dir: Path) -> int:
-    from quant_loop.pipeline import Configs, run_baselines
+def _baseline(config_dir: Path, registry_dir: Path, with_fundamentals: bool | None = None) -> int:
+    from quant_loop.fundamentals.config import CONFIG_FILE, FundamentalsConfig
+    from quant_loop.fundamentals.loader import fundamentals_for_symbols
+    from quant_loop.fundamentals.pit import FundamentalsTable
+    from quant_loop.fundamentals.sec import SecError
+    from quant_loop.pipeline import Configs, load_panel, run_baselines
     from quant_loop.registry.store import ModelRegistry
 
     cfg = Configs.load(config_dir)
     registry = ModelRegistry(registry_dir)
-    results = run_baselines(cfg, registry)
+    use_fund = (
+        with_fundamentals
+        if with_fundamentals is not None
+        else FundamentalsConfig.from_yaml(config_dir / CONFIG_FILE).enabled
+    )
+    panel = load_panel(cfg.universe)
+    table: FundamentalsTable | None = None
+    if use_fund:
+        symbols = sorted(set(panel["symbol"].to_list()))
+        try:
+            table = fundamentals_for_symbols(config_dir, symbols, cfg.universe.source.kind)
+        except (SecError, ValueError) as exc:
+            print(f"[baseline] fundamentals unavailable: {exc}")
+            return 2
+        print(f"[baseline] fundamentals: {len(table.symbols())}/{len(symbols)} symbols covered")
+    results = run_baselines(cfg, registry, panel, fundamentals=table)
     for name, res in results.items():
         m = res.metrics
         print(
@@ -73,6 +93,9 @@ def _loop(args: argparse.Namespace) -> int:
     from quant_loop.agent.memory import ExperimentMemory
     from quant_loop.agent.proposer import make_proposer
     from quant_loop.agent.runner import CandidateRunner, ContainerRunner, UnsafeLocalRunner
+    from quant_loop.fundamentals.config import CONFIG_FILE, FundamentalsConfig
+    from quant_loop.fundamentals.loader import fundamentals_for_symbols
+    from quant_loop.fundamentals.sec import SecError
     from quant_loop.pipeline import Configs, load_panel
     from quant_loop.registry.store import ModelRegistry
 
@@ -99,6 +122,19 @@ def _loop(args: argparse.Namespace) -> int:
         why = f" - {o.reasons[0][:120]}" if o.reasons else ""
         print(f"#{o.iteration:04d} {o.candidate:28s} {o.status:9s} [{o.stage}]{why}")
 
+    panel = load_panel(cfg.universe)
+    table = None
+    if args.fundamentals or (
+        args.fundamentals is None
+        and FundamentalsConfig.from_yaml(args.config_dir / CONFIG_FILE).enabled
+    ):
+        symbols = sorted(set(panel["symbol"].to_list()))
+        try:
+            table = fundamentals_for_symbols(args.config_dir, symbols, cfg.universe.source.kind)
+        except (SecError, ValueError) as exc:
+            print(f"[loop] fundamentals unavailable: {exc}")
+            return 2
+
     loop = ResearchLoop(
         cfg,
         agent_cfg,
@@ -106,9 +142,10 @@ def _loop(args: argparse.Namespace) -> int:
         ExperimentMemory(args.workspace / agent_cfg.paths.memory_db),
         runner,
         make_proposer(agent_cfg.proposer),
-        load_panel(cfg.universe),
+        panel,
         workspace_root=args.workspace,
         on_event=show,
+        fundamentals=table,
     )
     loop.run(args.iterations)
     champ = loop.registry.champion()
@@ -122,6 +159,7 @@ def _shadow(args: argparse.Namespace) -> int:
     from quant_loop.agent.config import AgentConfig
     from quant_loop.agent.runner import ContainerRunner
     from quant_loop.core.data_pit import make_target
+    from quant_loop.fundamentals.loader import FundamentalsProvider
     from quant_loop.pipeline import Configs, load_panel
     from quant_loop.production.inference import ShadowInference
     from quant_loop.production.monitor import MonitoringConfig, maybe_rollback, run_monitoring
@@ -138,6 +176,7 @@ def _shadow(args: argparse.Namespace) -> int:
         runner=container if container.available() else None,
         filters=cfg.universe.filters,
         quantile=mon.shadow.quantile,
+        fundamentals=FundamentalsProvider(args.config_dir, cfg.universe.source.kind),
     )
     panel = load_panel(cfg.universe)
     if args.as_of:
@@ -211,6 +250,7 @@ def _serve(args: argparse.Namespace) -> int:
     from quant_loop.agent.config import AgentConfig
     from quant_loop.agent.runner import ContainerRunner
     from quant_loop.data.adapters import fetch_yfinance
+    from quant_loop.fundamentals.loader import FundamentalsProvider
     from quant_loop.pipeline import Configs, load_panel
     from quant_loop.production.inference import ShadowInference
     from quant_loop.production.monitor import MonitoringConfig
@@ -240,6 +280,7 @@ def _serve(args: argparse.Namespace) -> int:
         runner=container if container.available() else None,
         filters=cfg.universe.filters,
         quantile=mon.shadow.quantile,
+        fundamentals=FundamentalsProvider(args.config_dir, cfg.universe.source.kind),
     )
     source = "yahoo" if cfg.universe.source.kind == "yfinance" else cfg.universe.source.kind
     runner = ModelRunner(registry, inference, lambda: load_panel(cfg.universe), fetch_yfinance,
@@ -295,12 +336,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     base = sub.add_parser("baseline", help="evaluate frozen baselines and log them to MLflow")
     base.add_argument("--config-dir", type=Path, default=Path("configs"))
     base.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
+    fund = base.add_mutually_exclusive_group()
+    fund.add_argument(
+        "--fundamentals",
+        dest="fundamentals",
+        action="store_true",
+        default=None,
+        help="add SEC point-in-time fundamental features (needs SEC_USER_AGENT)",
+    )
+    fund.add_argument(
+        "--no-fundamentals",
+        dest="fundamentals",
+        action="store_false",
+        help="price features only (overrides fundamentals.yaml)",
+    )
 
     lp = sub.add_parser("loop", help="run the autonomous research loop")
     lp.add_argument("--config-dir", type=Path, default=Path("configs"))
     lp.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
     lp.add_argument("--workspace", type=Path, default=Path("."))
     lp.add_argument("--iterations", type=int, default=None)
+    lp.add_argument(
+        "--fundamentals",
+        dest="fundamentals",
+        action="store_true",
+        default=None,
+        help="offer SEC point-in-time fundamental columns to candidates (needs SEC_USER_AGENT)",
+    )
     lp.add_argument(
         "--unsafe-local-runner",
         action="store_true",
@@ -340,7 +402,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "doctor":
         return _doctor(args.config_dir)
     if args.command == "baseline":
-        return _baseline(args.config_dir, args.registry)
+        return _baseline(args.config_dir, args.registry, args.fundamentals)
     if args.command == "loop":
         return _loop(args)
     if args.command == "shadow":
