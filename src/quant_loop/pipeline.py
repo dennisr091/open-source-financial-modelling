@@ -41,6 +41,11 @@ from quant_loop.core.schemas import (
 )
 from quant_loop.core.splitter import walk_forward_splits
 from quant_loop.data.synthetic import generate_panel
+from quant_loop.fundamentals.features import fundamental_features
+from quant_loop.fundamentals.pit import FundamentalsTable
+
+#: Suffix of baseline runs that include the fundamental features.
+FUNDAMENTALS_SUFFIX = "_fund"
 
 
 @dataclass(frozen=True)
@@ -252,11 +257,14 @@ def run_baselines(
     registry: Any,
     panel: pl.DataFrame | None = None,
     model_kinds: Sequence[ModelKind] | None = None,
+    fundamentals: FundamentalsTable | None = None,
 ) -> dict[str, ExperimentResult]:
     """Evaluate the frozen baselines; the best (by net Sharpe) becomes champion if none exists.
 
     By default Ridge and LightGBM; LightGBM is skipped with a warning if its native library
-    cannot be loaded (e.g. macOS without ``libomp``).
+    cannot be loaded (e.g. macOS without ``libomp``). With ``fundamentals``, the point-in-time
+    fundamental features are added to the price features and the runs are named
+    ``baseline_<model>_fund``.
     """
     kinds: Sequence[ModelKind]
     if model_kinds is not None:
@@ -267,9 +275,16 @@ def run_baselines(
         warnings.warn(LIGHTGBM_HINT, RuntimeWarning, stacklevel=2)
         kinds = ("ridge",)
     panel = panel if panel is not None else load_panel(cfg.universe)
-    dataset, cols = build_dataset(panel, BASELINE_FEATURES, cfg)
+    plugins: list[FeaturePlugin] = list(BASELINE_FEATURES)
+    suffix = ""
+    if fundamentals is not None:
+        plugins.extend(fundamental_features(fundamentals))
+        suffix = FUNDAMENTALS_SUFFIX
+    dataset, cols = build_dataset(panel, plugins, cfg)
     results = {
-        f"baseline_{kind}": run_experiment(f"baseline_{kind}", dataset, cols, cfg, kind)
+        f"baseline_{kind}{suffix}": run_experiment(
+            f"baseline_{kind}{suffix}", dataset, cols, cfg, kind
+        )
         for kind in kinds
     }
     best = max(results, key=lambda k: results[k].metrics.net_sharpe)

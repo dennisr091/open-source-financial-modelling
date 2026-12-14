@@ -10,7 +10,7 @@ exactly as during research; baseline features are computed in-process.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -21,10 +21,20 @@ from quant_loop.baselines.features import BASELINE_FEATURES, build_features
 from quant_loop.core.data_pit import universe_mask
 from quant_loop.core.gatekeeper import check_plugin_output, plugin_input
 from quant_loop.core.schemas import KEY_COLUMNS, FilterConfig
+from quant_loop.fundamentals.features import (
+    FUNDAMENTAL_FEATURE_NAMES,
+    fundamental_columns,
+    fundamental_features,
+)
+from quant_loop.fundamentals.loader import fundamentals_symbols
+from quant_loop.fundamentals.pit import FundamentalsTable
 from quant_loop.pipeline import FittedModel
 from quant_loop.registry.store import ActiveModel, ModelRegistry
 
 CANDIDATE_PREFIX = "cand__"
+
+#: Loads point-in-time fundamentals for a list of symbols (see ``FundamentalsProvider``).
+FundamentalsSource = Callable[[Sequence[str]], FundamentalsTable]
 
 
 class ShadowInferenceError(RuntimeError):
@@ -35,15 +45,33 @@ def compute_model_features(
     panel: pl.DataFrame,
     model: ActiveModel,
     runner: CandidateRunner | None = None,
+    fundamentals: FundamentalsSource | None = None,
 ) -> pl.DataFrame:
-    """Compute exactly the feature columns ``model`` was trained on, PIT-only."""
+    """Compute exactly the feature columns ``model`` was trained on, PIT-only.
+
+    Fundamental features (and candidates trained with fundamental input columns) need
+    ``fundamentals``; they use only filings with ``known_at`` up to each row's close.
+    """
     base = plugin_input(panel)
     out = base
     baseline_names = {p.name for p in BASELINE_FEATURES}
     wanted_baseline = [p for p in BASELINE_FEATURES if p.name in model.feature_names]
     if wanted_baseline:
         out, _ = build_features(out, wanted_baseline)
+    wanted_fund = tuple(f for f in FUNDAMENTAL_FEATURE_NAMES if f in model.feature_names)
     cand_cols = [f for f in model.feature_names if f.startswith(CANDIDATE_PREFIX)]
+    cand_needs_fund = bool(cand_cols) and bool(model.extra.get("uses_fundamentals"))
+    table: FundamentalsTable | None = None
+    if wanted_fund or cand_needs_fund:
+        if fundamentals is None:
+            raise ShadowInferenceError(
+                f"{model.name} uses fundamentals; configure SEC access (SEC_USER_AGENT)"
+            )
+        table = fundamentals(fundamentals_symbols(base))
+    if wanted_fund and table is not None:
+        out, _ = build_features(out, fundamental_features(table, wanted_fund))
+    if cand_needs_fund and table is not None:
+        base = base.join(fundamental_columns(base, table), on=list(KEY_COLUMNS), how="left")
     if cand_cols:
         path = model.extra.get("candidate_path")
         if not path or not Path(path).is_file():
@@ -56,7 +84,7 @@ def compute_model_features(
         feats = check_plugin_output(model.name, res.outputs["base"])
         feats = feats.rename({c: f"{CANDIDATE_PREFIX}{c}" for c in feats.columns[2:]})
         out = out.join(feats, on=list(KEY_COLUMNS), how="left")
-    unknown = set(model.feature_names) - baseline_names - set(cand_cols)
+    unknown = set(model.feature_names) - baseline_names - set(wanted_fund) - set(cand_cols)
     if unknown:
         raise ShadowInferenceError(f"cannot compute features {sorted(unknown)}")
     return out
@@ -70,8 +98,10 @@ class ShadowInference:
         runner: CandidateRunner | None = None,
         filters: FilterConfig | None = None,
         quantile: float = 0.2,
+        fundamentals: FundamentalsSource | None = None,
     ) -> None:
         self.registry = registry
+        self.fundamentals = fundamentals
         self.output_dir = Path(output_dir)
         self.runner = runner
         self.filters = filters or FilterConfig()
@@ -99,7 +129,8 @@ class ShadowInference:
         features only use rows up to each forecast date (canary-verified).
         """
         champ, fitted = self._champion()
-        feats = universe_mask(compute_model_features(panel, champ, self.runner), self.filters)
+        feats = compute_model_features(panel, champ, self.runner, self.fundamentals)
+        feats = universe_mask(feats, self.filters)
         targets = list(dates) if dates else [feats["date"].max()]
         rows = feats.filter(pl.col("date").is_in(targets) & pl.col("in_universe"))
         if rows.height == 0:
@@ -144,7 +175,8 @@ class ShadowInference:
         model's feature columns, ``prediction``, ``rank_pct`` and ``bucket`` (no file is
         written). Rows with a non-finite prediction are dropped.
         """
-        feats = universe_mask(compute_model_features(panel, model, self.runner), self.filters)
+        feats = compute_model_features(panel, model, self.runner, self.fundamentals)
+        feats = universe_mask(feats, self.filters)
         keep = pl.col("in_universe") | pl.col("symbol").is_in(list(include))
         rows = feats.filter((pl.col("date") == day) & keep)
         if rows.height == 0:

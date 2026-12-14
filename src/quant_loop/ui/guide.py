@@ -71,6 +71,9 @@ GLOSSARY: dict[str, str] = {
     "challengers, and a new idea must not just repeat any of them.",
     "Sandbox": "A sealed container with no internet, no write access, and time and memory "
     "limits, where AI-written code runs so it can't harm your computer or the data.",
+    "Point-in-time fundamentals": "Company figures (profit, equity, assets) from SEC filings. "
+    "Each number is used only from the day after it was filed, never from the end of the "
+    "quarter it describes, and a later correction only counts from its own filing date.",
     "PSI (drift)": "Population stability index: how different recent data looks from the data "
     "the model learned on. Below 0.10 is stable, above 0.25 is a big change.",
 }

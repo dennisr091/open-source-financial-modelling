@@ -24,7 +24,15 @@ import ast
 import re
 from dataclasses import dataclass, field
 
+from quant_loop.fundamentals.features import FUNDAMENTAL_FEATURE_NAMES
+
 MAX_SOURCE_CHARS = 20_000
+
+#: Columns a candidate may declare in ``required_columns``. The fundamental columns are only
+#: supplied when fundamentals are enabled for the loop.
+INPUT_COLUMNS = frozenset(
+    {"open", "high", "low", "close", "volume", "is_delisted", *FUNDAMENTAL_FEATURE_NAMES}
+)
 
 ALLOWED_IMPORTS = frozenset(
     {"polars", "numpy", "math", "typing", "dataclasses", "__future__", "statistics"}
@@ -206,7 +214,7 @@ def _extract_spec(tree: ast.Module, errors: list[str]) -> PluginSpec | None:
         errors.append("'name' must be a snake_case identifier (2-49 chars)")
     if not isinstance(required, tuple) or not all(isinstance(c, str) for c in required):
         errors.append("'required_columns' must be a tuple of strings")
-    elif not set(required) <= {"open", "high", "low", "close", "volume", "is_delisted"}:
+    elif not set(required) <= INPUT_COLUMNS:
         errors.append(f"'required_columns' references unknown columns: {required}")
     if type(lookback) is not int or not 1 <= lookback <= 504:
         errors.append("'max_lookback_days' must be an int in [1, 504]")

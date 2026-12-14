@@ -188,6 +188,54 @@ only for its current holder, so the older company is left out (a warning says ho
 prices are adjusted with current information, as with Yahoo; and the sample is random, not
 the largest companies, because Tiingo has no historical market caps.
 
+### Point-in-time fundamentals from SEC EDGAR (optional)
+
+quant-loop can add five well-known accounting signals to the price features. They are built
+from SEC EDGAR's free XBRL company facts, for US filers only:
+
+| feature | what it measures |
+|---|---|
+| `earnings_yield` | the last 12 months' net income divided by market value |
+| `book_to_market` | shareholders' equity divided by market value |
+| `gross_profitability` | the last 12 months' gross profit divided by total assets |
+| `asset_growth` | growth in total assets over the past year |
+| `accruals` | net income minus operating cash flow (last 12 months), divided by total assets |
+
+Every figure is dated by the day it was **filed**, never by the end of the quarter it
+describes. A filing counts from the end of its `filed` day (UTC), so the first daily row that
+can use it is the next trading day. When a company later restates a number, the original
+stays in force until the day the correction is filed; earlier rows never change. Periods are
+matched by their real start and end dates, so fiscal years that end in, say, September work
+like calendar years. Income and cash-flow items are put on a trailing-twelve-month basis from
+annual, year-to-date and quarterly figures. Market value is that day's close times the latest
+reported share count; share counts are put on the same split basis as Yahoo's split-adjusted
+prices. A ratio is left empty when its newest period ended more than `max_staleness_days`
+ago, or when SEC has no US-GAAP facts for the company (foreign filers such as 20-F filers).
+Delisted symbols (for example from the Tiingo source) get no fundamentals: SEC's ticker file
+maps today's tickers, and a delisted ticker may since belong to another company.
+
+SEC asks automated clients to identify themselves. Set `SEC_USER_AGENT` to a contact SEC can
+reach you at (for example an email address); requests are sent as
+`quant-loop research <contact>`. Keep it with your other settings, for example in
+`~/.config/quant-loop/sur.env`, and quote the value if it contains spaces:
+
+```bash
+export SEC_USER_AGENT="you@example.org"
+uv run quant-loop baseline --fundamentals --registry artifacts/registry-openbb
+```
+
+Requests stay under SEC's limit of 10 per second, and responses are cached under
+`data/raw/sec/` (git-ignored) for a day, so later runs download almost nothing. Settings are in
+`configs/fundamentals.yaml`; set `enabled: true` there to include fundamentals in every
+`quant-loop baseline` run (`--no-fundamentals` turns them off for one run). Baselines with
+fundamentals are logged as `baseline_ridge_fund` and `baseline_lightgbm_fund`. `shadow`,
+`serve` and `publish` work unchanged; when the model in use was trained with fundamentals,
+they fetch the same filings (so `SEC_USER_AGENT` must be set where they run).
+
+`quant-loop loop --fundamentals` also offers the five columns to the research loop's
+candidates as inputs. A candidate that lists one in `required_columns` gets it next to the
+prices, and the leakage canary scrambles fundamentals after each cutoff as well as prices.
+
 ### Local LLM (optional, for the autonomous loop)
 
 Pull any open-weights coding model, then set `proposer.kind: openai_compatible` in
@@ -340,7 +388,8 @@ prices leave your machine.
   with a hallucination guard) and a local Streamlit interface
 - [x] Real-data adapter with delisted stocks, terminal delisting returns and point-in-time
   membership (Tiingo)
-- [ ] Next: fundamentals with filing-date PIT, and multi-horizon targets
+- [x] Fundamentals dated by filing date (point-in-time SEC EDGAR company facts)
+- [ ] Next: multi-horizon targets
 
 ## Contributing
 

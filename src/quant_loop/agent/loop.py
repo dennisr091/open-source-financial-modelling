@@ -16,8 +16,10 @@ from __future__ import annotations
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 
 from quant_loop.agent.config import AgentConfig
@@ -38,6 +40,8 @@ from quant_loop.core.gatekeeper import (
     verify_core_integrity,
 )
 from quant_loop.core.schemas import KEY_COLUMNS, EvaluationReport
+from quant_loop.fundamentals.features import FUNDAMENTAL_FEATURE_NAMES, fundamental_columns
+from quant_loop.fundamentals.pit import FundamentalsTable
 from quant_loop.pipeline import (
     Configs,
     build_dataset,
@@ -48,6 +52,26 @@ from quant_loop.pipeline import (
 from quant_loop.registry.store import ModelRegistry
 
 CORE_DIR = Path(gatekeeper.__file__).resolve().parent
+PRICE_INPUT_COLUMNS = ("open", "high", "low", "close", "volume", "is_delisted")
+
+
+def scramble_after(frame: pl.DataFrame, cutoff: date, seed: int) -> pl.DataFrame:
+    """Multiply every non-key numeric value dated after ``cutoff`` by random noise.
+
+    Used on the fundamental input columns of the canary panels: the core canary perturbs
+    prices after the cutoff, and this does the same for fundamentals, so a candidate that
+    reads future fundamentals changes its past output and fails the canary.
+    """
+    rng = np.random.default_rng(seed)
+    after = pl.col("date") > cutoff
+    cols = [c for c in frame.columns if c not in KEY_COLUMNS]
+    return frame.with_columns(
+        pl.when(after)
+        .then(pl.col(c) * pl.Series(np.exp(rng.normal(0.0, 0.5, frame.height))))
+        .otherwise(pl.col(c))
+        .alias(c)
+        for c in cols
+    )
 
 
 @dataclass
@@ -74,6 +98,7 @@ class ResearchLoop:
         workspace_root: str | Path = ".",
         canary_seed: int = 0,
         on_event: Callable[[IterationOutcome], None] | None = None,
+        fundamentals: FundamentalsTable | None = None,
     ) -> None:
         self.cfg = cfg
         self.agent_cfg = agent_cfg
@@ -90,6 +115,11 @@ class ResearchLoop:
         # immutable-core fingerprint, re-verified on every iteration
         self.core_hashes = hash_tree(CORE_DIR)
         self.pit = plugin_input(panel)
+        # Fundamentals are offered to candidates as extra PIT input columns when enabled.
+        self.fundamentals = fundamentals
+        self.fund_cols = (
+            fundamental_columns(self.pit, fundamentals) if fundamentals is not None else None
+        )
         self.dataset, _ = build_dataset(panel, BASELINE_FEATURES, cfg)
         if registry.champion() is None:
             run_baselines(cfg, registry, panel)
@@ -122,6 +152,23 @@ class ResearchLoop:
         path.write_text(code, encoding="utf-8")
         return path
 
+    def _base_with_fundamentals(self) -> pl.DataFrame:
+        assert self.fund_cols is not None
+        return self.pit.join(self.fund_cols, on=list(KEY_COLUMNS), how="left")
+
+    def _with_fundamentals(
+        self, perturbed: list[pl.DataFrame], cutoffs: tuple[date, ...], iteration: int
+    ) -> list[pl.DataFrame]:
+        """Canary panels with fundamental columns recomputed and scrambled after each cutoff."""
+        assert self.fundamentals is not None
+        out: list[pl.DataFrame] = []
+        for k, (df, cutoff) in enumerate(zip(perturbed, cutoffs, strict=True)):
+            cols = fundamental_columns(df, self.fundamentals)
+            seed = self.canary_seed + 7919 * (iteration + 1) + k
+            scrambled = scramble_after(cols, cutoff, seed)
+            out.append(df.join(scrambled, on=list(KEY_COLUMNS), how="left"))
+        return out
+
     # ------------------------------------------------------------------ one iteration
 
     def step(self) -> IterationOutcome:
@@ -131,6 +178,8 @@ class ResearchLoop:
             iteration=iteration,
             memory_summary=self.memory.summary_for_prompt(),
             active_features=self._active_features(),
+            available_columns=PRICE_INPUT_COLUMNS
+            + (FUNDAMENTAL_FEATURE_NAMES if self.fund_cols is not None else ()),
         )
         try:
             proposal = self.proposer.propose(ctx)
@@ -161,7 +210,16 @@ class ResearchLoop:
         cutoffs, perturbed = make_canary_inputs(
             self.pit, spec.max_lookback_days, n_cut, seed=self.canary_seed + iteration
         )
-        inputs = {"base": self.pit, **{f"perturbed_{k}": df for k, df in enumerate(perturbed)}}
+        uses_fund = bool(set(spec.required_columns) & set(FUNDAMENTAL_FEATURE_NAMES))
+        if uses_fund:
+            if self.fundamentals is None:
+                reasons = ["fundamental columns requested but fundamentals are not enabled"]
+                mem.record(spec.name, p.code, "invalid", hypothesis=p.hypothesis,
+                           stage="validate", reasons=reasons)  # fmt: skip
+                return IterationOutcome(iteration, spec.name, "invalid", "validate", reasons)
+            perturbed = self._with_fundamentals(perturbed, cutoffs, iteration)
+        base_in = self._base_with_fundamentals() if uses_fund else self.pit
+        inputs = {"base": base_in, **{f"perturbed_{k}": df for k, df in enumerate(perturbed)}}
         res = self.runner.run(path, inputs)
         if "base" not in res.outputs:
             why = res.failure_summary()
@@ -228,6 +286,7 @@ class ResearchLoop:
                 "hypothesis": p.hypothesis,
                 "deflated_sharpe_pvalue": report.deflated_sharpe_pvalue,
                 "max_corr_with_live": report.max_corr_with_live,
+                "uses_fundamentals": uses_fund,
             },
         )
         status: Status = "accepted" if report.passed_gate else "rejected"
