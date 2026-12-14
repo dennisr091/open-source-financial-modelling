@@ -238,6 +238,44 @@ uv run quant-loop publish --registry artifacts/registry-openbb
 `--dry-run` prints the JSON without sending it. The two `SUR_ACCESS_*` variables are a
 Cloudflare Access service token; they are needed only while Sur sits behind Access.
 
+### Run a model for one ticker from Sur (optional)
+
+`quant-loop serve` lets you tap "Correr modelo" on a stock in Sur and get the model's view of
+it a minute later. It runs on your machine and polls Sur; Sur never reaches into your machine.
+
+```bash
+# same four variables as `publish`
+export SUR_URL=https://sur.nina-labs.workers.dev
+export SUR_SIGNALS_TOKEN=the-same-value-as-sur-SIGNALS_TOKEN
+export SUR_ACCESS_CLIENT_ID=cloudflare-access-service-token-id
+export SUR_ACCESS_CLIENT_SECRET=cloudflare-access-service-token-secret
+uv run quant-loop serve --registry artifacts/registry-openbb            # poll every 60 s
+uv run quant-loop serve --registry artifacts/registry-openbb --once     # one pass, then exit
+uv run quant-loop serve --registry artifacts/registry-openbb --interval 30
+```
+
+Every `--interval` seconds it asks Sur for queued runs (`GET /api/model-runs/pending`), then
+for each one:
+
+- **champion** scores the ticker with the registry's current champion; **baseline** uses the
+  frozen baseline from the last `quant-loop baseline` run (the one with the best net Sharpe).
+- The ticker is scored on the latest date of the configured universe panel, together with
+  every symbol in the universe that day. A ticker outside the universe is downloaded from
+  Yahoo Finance and added for that run only, so it can be ranked against the universe.
+- It posts back the score, rank, universe size, percentile (100 = best), bucket, the
+  model's out-of-sample health and up to eight drivers: the features that pushed the score
+  most (LightGBM SHAP contributions, or Ridge coefficient × standardized feature value).
+
+If a run fails, Sur gets `"failed"` and a one-line reason, and the loop moves on. If Sur
+can't be reached, results are kept and the loop retries with growing pauses (up to 15
+minutes). It never crashes on a network error. The universe panel is downloaded once a day.
+Ctrl-C stops it. It refuses to run on synthetic data.
+
+**What the answer means.** It ranks one stock against the rest of the universe today,
+by a research model's expected relative return over its horizon. It is not a price target,
+not a forecast of the price, and not advice to buy or sell. No orders are placed and no
+prices leave your machine.
+
 ## Roadmap
 
 - [x] **Phase 1:** open-source scaffold, CI, configs, governance docs
