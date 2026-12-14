@@ -83,15 +83,23 @@ Long-format Parquet, one row per `(symbol, date)`:
 
 ## Quickstart
 
-Requires Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/).
+Requires Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/). On macOS, LightGBM also needs
+the OpenMP runtime (`brew install libomp`). Without it, quant-loop warns and runs with Ridge
+only.
+
+Clone the repository, create `.venv` with all dependencies, check the setup, and run the
+checks:
 
 ```bash
 git clone https://github.com/dennisr091/open-source-financial-modelling.git quant-loop
 cd quant-loop
-uv sync                       # creates .venv with runtime + dev dependencies
-uv run quant-loop doctor      # validates configs, detects podman/docker
+uv sync --extra ui
+uv run quant-loop doctor
 uv run ruff check . && uv run mypy src/ && uv run pytest -v
 ```
+
+The command blocks in this README have no inline `#` comments, so they paste safely into
+zsh, the default macOS shell.
 
 The optional public-data hooks are **not** survivorship-bias-free, and using them emits a
 `SurvivorshipBiasWarning`:
@@ -102,22 +110,41 @@ uv sync --extra public-data
 
 ### Local LLM (optional, for the autonomous loop)
 
+Pull any open-weights coding model, then set `proposer.kind: openai_compatible` in
+`configs/agent.yaml`:
+
 ```bash
-ollama pull qwen2.5-coder:7b      # or any open-weights coding model
-# then set proposer.kind: openai_compatible in configs/agent.yaml
+ollama pull qwen2.5-coder:7b
 ```
 
 CI uses a deterministic mock proposer and never needs an LLM.
 
 ### Run the pipeline
 
-```bash
-# 1. build the sandbox image once (rootless podman by default; docker also works)
-podman build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
+Run the frozen baselines (a walk-forward test of Ridge and LightGBM; the better one
+becomes champion), then write the latest shadow forecasts (no orders) and run a health
+check:
 
-uv run quant-loop baseline        # walk-forward Ridge + LightGBM, promote the champion
-uv run quant-loop loop --iterations 7      # propose -> validate -> sandbox -> canary -> gate
-uv run quant-loop shadow          # write the latest forecasts (no orders) + health check
+```bash
+uv run quant-loop baseline
+uv run quant-loop shadow
+```
+
+The research loop (propose, validate, sandbox, canary, gate) needs a container engine.
+Build the sandbox image once with rootless Podman (the default):
+
+```bash
+podman build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
+uv run quant-loop loop --iterations 7
+```
+
+On macOS, install Podman with `brew install podman`, then run `podman machine init` and
+`podman machine start`. With Docker Desktop instead, build with `docker build` (same
+arguments) and run the loop with the engine set to Docker:
+
+```bash
+docker build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
+QUANT_LOOP_SANDBOX_ENGINE=docker uv run quant-loop loop --iterations 7
 ```
 
 Each run is logged to a local MLflow store under `artifacts/registry/` (telemetry disabled). Browse it with
@@ -125,9 +152,12 @@ Each run is logged to a local MLflow store under `artifacts/registry/` (telemetr
 
 ### Interface and plain-language explanations
 
+Start the interface. It opens http://127.0.0.1:8501 and is reachable only from your
+machine:
+
 ```bash
 uv sync --extra ui
-uv run quant-loop ui              # opens http://127.0.0.1:8501 (local only)
+uv run quant-loop ui
 ```
 
 The interface has four tabs:

@@ -171,3 +171,16 @@ def test_container_timeout_kills(tmp_path: Path, tiny: pl.DataFrame) -> None:
     res = _container_runner(timeout_s=5).run(_write(tmp_path, slow), {"base": tiny})
     assert res.timed_out
     assert not res.ok
+
+
+def test_engine_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    from quant_loop.agent.config import AgentConfig
+
+    path = Path(__file__).parents[1] / "configs" / "agent.yaml"
+    monkeypatch.setenv("QUANT_LOOP_SANDBOX_ENGINE", "docker")
+    cfg = AgentConfig.from_yaml(path)
+    assert cfg.sandbox.engine == "docker"
+    assert cfg.sandbox.network == "none"
+    monkeypatch.setenv("QUANT_LOOP_SANDBOX_ENGINE", "bash")
+    with pytest.raises(ValueError, match="engine"):
+        AgentConfig.from_yaml(path)

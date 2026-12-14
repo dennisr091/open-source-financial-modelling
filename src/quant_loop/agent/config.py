@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal, Self
 
@@ -65,5 +66,11 @@ class AgentConfig(_Model):
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> Self:
+        """Load ``agent.yaml``. ``QUANT_LOOP_SANDBOX_ENGINE`` (podman|docker) overrides the engine;
+        it is validated like the file, so it cannot weaken any other sandbox setting."""
         with Path(path).open(encoding="utf-8") as fh:
-            return cls.model_validate(yaml.safe_load(fh))
+            data = yaml.safe_load(fh) or {}
+        engine = os.environ.get("QUANT_LOOP_SANDBOX_ENGINE")
+        if engine:
+            data.setdefault("sandbox", {})["engine"] = engine
+        return cls.model_validate(data)

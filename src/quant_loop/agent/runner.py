@@ -189,10 +189,21 @@ class UnsafeLocalRunner:
     def _limits(self) -> None:  # pragma: no cover - runs in the child process
         import resource
 
-        resource.setrlimit(resource.RLIMIT_AS, (self.memory_bytes, self.memory_bytes))
         cpu = int(self.timeout_s) + 5
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-        resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
+        # Best effort: macOS rejects RLIMIT_AS, so each limit is applied independently.
+        # The wall-clock timeout in ``run`` always applies. This runner is not a sandbox.
+        for limit, value in (
+            (resource.RLIMIT_AS, self.memory_bytes),
+            (resource.RLIMIT_CPU, cpu),
+            (resource.RLIMIT_NOFILE, 256),
+        ):
+            try:
+                _, hard = resource.getrlimit(limit)
+                if hard != resource.RLIM_INFINITY:
+                    value = min(value, hard)
+                resource.setrlimit(limit, (value, value))
+            except (ValueError, OSError):
+                pass
 
     def run(self, candidate_file: Path, inputs: dict[str, pl.DataFrame]) -> RunResult:
         with tempfile.TemporaryDirectory(prefix="qloop-local-") as tmp:

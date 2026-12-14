@@ -269,7 +269,7 @@ def tab_lab(ctx: AppContext) -> None:
         try:
             with st.spinner("Fitting one model per walk-forward fold..."):
                 st.session_state["lab"] = run_lab(ctx, spec)
-        except ValueError as exc:
+        except (ValueError, RuntimeError) as exc:
             st.error(str(exc), icon="🚫")
     lab = st.session_state.get("lab")
     if lab is None:

@@ -12,8 +12,10 @@ from quant_loop.baselines.features import (
     build_features,
 )
 from quant_loop.baselines.models import (
+    LIGHTGBM_HINT,
     TunedRegressor,
     describe_model,
+    lightgbm_available,
     make_lightgbm,
     make_ridge,
     model_factory,
@@ -68,7 +70,10 @@ def _xy(n: int = 2000, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
 
 def test_models_deterministic() -> None:
     X, y = _xy()
-    for factory in (model_factory("ridge"), model_factory("lightgbm", params={"n_estimators": 30})):
+    factories = [model_factory("ridge")]
+    if lightgbm_available():
+        factories.append(model_factory("lightgbm", params={"n_estimators": 30}))
+    for factory in factories:
         a = factory().fit(X, y).predict(X)
         b = factory().fit(X, y).predict(X)
         np.testing.assert_array_equal(a, b)
@@ -82,6 +87,8 @@ def test_describe_model() -> None:
     coefs = describe_model(make_ridge(1.0).fit(X, y), names)
     assert coefs["a"] > 0.2
     assert coefs["b"] < -0.1
+    if not lightgbm_available():
+        pytest.skip(LIGHTGBM_HINT)
     imp = describe_model(make_lightgbm({"n_estimators": 30}).fit(X, y), names)
     assert sum(imp.values()) == pytest.approx(1.0)
     assert max(imp, key=lambda k: imp[k]) == "a"

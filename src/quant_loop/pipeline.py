@@ -6,6 +6,7 @@ Uses only the trusted core for splitting, labelling, evaluation and gating.
 from __future__ import annotations
 
 import pickle
+import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,7 +16,13 @@ import numpy as np
 import polars as pl
 
 from quant_loop.baselines.features import BASELINE_FEATURES, build_features
-from quant_loop.baselines.models import ModelKind, describe_model, model_factory
+from quant_loop.baselines.models import (
+    LIGHTGBM_HINT,
+    ModelKind,
+    describe_model,
+    lightgbm_available,
+    model_factory,
+)
 from quant_loop.core.backtest import (
     FoldPreprocessor,
     StrategyMetrics,
@@ -199,14 +206,26 @@ def run_baselines(
     cfg: Configs,
     registry: Any,
     panel: pl.DataFrame | None = None,
-    model_kinds: Sequence[ModelKind] = ("ridge", "lightgbm"),
+    model_kinds: Sequence[ModelKind] | None = None,
 ) -> dict[str, ExperimentResult]:
-    """Evaluate the frozen baselines; the best (by net Sharpe) becomes champion if none exists."""
+    """Evaluate the frozen baselines; the best (by net Sharpe) becomes champion if none exists.
+
+    By default Ridge and LightGBM; LightGBM is skipped with a warning if its native library
+    cannot be loaded (e.g. macOS without ``libomp``).
+    """
+    kinds: Sequence[ModelKind]
+    if model_kinds is not None:
+        kinds = model_kinds
+    elif lightgbm_available():
+        kinds = ("ridge", "lightgbm")
+    else:
+        warnings.warn(LIGHTGBM_HINT, RuntimeWarning, stacklevel=2)
+        kinds = ("ridge",)
     panel = panel if panel is not None else load_panel(cfg.universe)
     dataset, cols = build_dataset(panel, BASELINE_FEATURES, cfg)
     results = {
         f"baseline_{kind}": run_experiment(f"baseline_{kind}", dataset, cols, cfg, kind)
-        for kind in model_kinds
+        for kind in kinds
     }
     best = max(results, key=lambda k: results[k].metrics.net_sharpe)
     has_champion = registry.champion() is not None

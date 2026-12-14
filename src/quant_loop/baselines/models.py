@@ -37,8 +37,26 @@ def make_ridge(alpha: float = 10.0) -> Regressor:
     return model
 
 
+LIGHTGBM_HINT = (
+    "LightGBM could not be loaded. On macOS it needs the OpenMP runtime: `brew install libomp`. "
+    "Without it quant-loop runs with Ridge only."
+)
+
+
+def lightgbm_available() -> bool:
+    """True if LightGBM's native library loads (on macOS it needs ``libomp``)."""
+    try:
+        import lightgbm  # noqa: F401
+    except (ImportError, OSError):
+        return False
+    return True
+
+
 def make_lightgbm(params: dict[str, Any] | None = None, seed: int = 0) -> Regressor:
-    from lightgbm import LGBMRegressor
+    try:
+        from lightgbm import LGBMRegressor
+    except (ImportError, OSError) as exc:
+        raise RuntimeError(LIGHTGBM_HINT) from exc
 
     p = {**DEFAULT_LGBM_PARAMS, **(params or {})}
     model: Regressor = LGBMRegressor(

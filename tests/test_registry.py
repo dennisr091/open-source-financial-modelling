@@ -6,6 +6,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from quant_loop.baselines.models import lightgbm_available
 from quant_loop.core.schemas import (
     EvaluationConfig,
     PromotionGatesConfig,
@@ -99,7 +100,10 @@ def test_end_to_end_baseline_logs_to_mlflow(
     medium_panel: pl.DataFrame, registry: ModelRegistry
 ) -> None:
     results = run_baselines(small_configs(), registry, panel=medium_panel)
-    assert set(results) == {"baseline_ridge", "baseline_lightgbm"}
+    expected = (
+        {"baseline_ridge", "baseline_lightgbm"} if lightgbm_available() else {"baseline_ridge"}
+    )
+    assert set(results) == expected
     for res in results.values():
         assert res.n_folds >= 5
         assert res.metrics.n_days > 200
@@ -108,7 +112,7 @@ def test_end_to_end_baseline_logs_to_mlflow(
     assert champ is not None
     assert champ.name == max(results, key=lambda k: results[k].metrics.net_sharpe)
     runs = registry.list_runs()
-    assert runs.height == 2
+    assert runs.height == len(expected)
     assert "m.net_sharpe" in runs.columns
     fitted = FittedModel.load(champ.extra["model_path"])
     assert fitted.feature_names == champ.feature_names

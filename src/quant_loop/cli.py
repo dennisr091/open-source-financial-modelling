@@ -42,6 +42,10 @@ def _doctor(config_dir: Path) -> int:
     for engine in ("podman", "docker"):
         found = shutil.which(engine)
         print(f"[{' OK ' if found else 'MISS'}] sandbox engine {engine}: {found or 'not found'}")
+    from quant_loop.baselines.models import LIGHTGBM_HINT, lightgbm_available
+
+    lgbm = lightgbm_available()
+    print(f"[{' OK ' if lgbm else 'MISS'}] lightgbm: {'loads' if lgbm else LIGHTGBM_HINT}")
     return 0 if ok else 1
 
 
