@@ -42,7 +42,7 @@ quant-loop enforces a strict boundary between two zones:
      │                         validator.py (AST checks)
      │                                     ▼
      │                 runner.py: podman --network=none --read-only
-     │                   (core mounted :ro, snapshot :ro, no vault)
+     │                (inputs prepared by host :ro, no snapshot, no vault)
      │                                     ▼  feature values only
      │   ┌──────────────────────── immutable core ────────────────────────┐
      └───│ data_pit → splitter (purged WF) → backtest (net of costs)      │
@@ -52,6 +52,8 @@ quant-loop enforces a strict boundary between two zones:
                      registry/store.py (MLflow champion/challenger)
                                          ▼
                      production/inference.py (shadow) + monitor.py (IC, PSI)
+                                         ▼
+                     explain/ (plain-language model card) + ui/ (Streamlit)
 ```
 
 ### Data contract
@@ -107,16 +109,59 @@ ollama pull qwen2.5-coder:7b      # or any open-weights coding model
 
 CI uses a deterministic mock proposer and never needs an LLM.
 
+### Run the pipeline
+
+```bash
+# 1. build the sandbox image once (rootless podman by default; docker also works)
+podman build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
+
+uv run quant-loop baseline        # walk-forward Ridge + LightGBM, promote the champion
+uv run quant-loop loop --iterations 7      # propose -> validate -> sandbox -> canary -> gate
+uv run quant-loop shadow          # write the latest forecasts (no orders) + health check
+```
+
+Each run is logged to a local MLflow store under `artifacts/registry/` (telemetry disabled). Browse it with
+`uv run mlflow ui --backend-store-uri sqlite:///artifacts/registry/mlflow.db`.
+
+### Interface and plain-language explanations
+
+```bash
+uv sync --extra ui
+uv run quant-loop ui              # opens http://127.0.0.1:8501 (local only)
+```
+
+The interface has four tabs:
+
+- **Overview:** the champion's out-of-sample equity curve, rolling IC, the active models,
+  and a plain-language explanation of what the model does.
+- **Model lab:** pick signals and windows, choose Ridge or LightGBM, set costs and
+  rebalancing, then run a purged walk-forward test against the real promotion gate. Each
+  lab run counts as a trial for the deflated-Sharpe luck check, so a lab can't be used to
+  p-hack. You can promote a model only if it passed the gate.
+- **Research loop:** run the sandboxed loop and browse the experiment memory.
+- **Shadow & monitoring:** the latest long/short buckets and a drift and IC health check.
+
+The **interpreter** (`quant_loop.explain`) turns the model's maths (coefficients or
+importances, IC, Sharpe, drawdown, turnover, cost drag and gate verdict) into plain
+English. It uses a deterministic template by default. Turn on "Explain with local LLM" in
+the sidebar to have your Ollama/vLLM model rewrite it. The interpreter gives the LLM only
+the fact sheet, and falls back to the template if the rewrite contains any number that
+isn't in the facts.
+
 ## Roadmap
 
 - [x] **Phase 1:** open-source scaffold, CI, configs, governance docs
-- [ ] **Phase 2:** synthetic data generator, PIT loader, purged splitter, backtester,
+- [x] **Phase 2:** synthetic data generator, PIT loader, purged splitter, backtester,
   gatekeeper, plus leakage, splitter and gate tests
-- [ ] **Phase 3:** frozen baselines (momentum, volatility, liquidity; Ridge and
+- [x] **Phase 3:** frozen baselines (momentum, volatility, liquidity; Ridge and
   LightGBM) and an MLflow registry
-- [ ] **Phase 4:** sandboxed autonomous loop (validator, memory, runner, proposer,
+- [x] **Phase 4:** sandboxed autonomous loop (validator, memory, runner, proposer,
   `Containerfile.sandbox`)
-- [ ] **Phase 5:** shadow-mode inference, plus drift monitoring (rolling rank IC and PSI)
+- [x] **Phase 5:** shadow-mode inference, plus drift monitoring (rolling rank IC and PSI)
+- [x] **Phase 6:** plain-language model interpreter (template, or an optional local LLM
+  with a hallucination guard) and a local Streamlit interface
+- [ ] Next: real-data adapters with delisting coverage, fundamentals with filing-date PIT,
+  and multi-horizon targets
 
 ## Contributing
 

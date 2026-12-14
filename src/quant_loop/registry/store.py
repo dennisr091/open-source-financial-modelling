@@ -79,7 +79,7 @@ class ModelRegistry:
     ) -> None:
         import mlflow
 
-        self.root = Path(root)
+        self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.tracking_uri = tracking_uri or f"sqlite:///{(self.root / 'mlflow.db').resolve()}"
         self.experiment = experiment

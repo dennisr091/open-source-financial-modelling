@@ -44,6 +44,11 @@ dependencies = [
 public-data = [
     "yfinance>=0.2.40",
 ]
+# Local web interface (quant-loop ui).
+ui = [
+    "streamlit>=1.40",
+    "altair>=5.4",
+]
 
 [dependency-groups]
 dev = [
@@ -51,6 +56,8 @@ dev = [
     "mypy>=1.11",
     "pytest>=8.3",
     "types-PyYAML>=6.0",
+    "streamlit>=1.40",
+    "altair>=5.4",
 ]
 
 [project.scripts]
@@ -105,7 +112,7 @@ pretty = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["lightgbm.*", "sklearn.*", "mlflow.*", "optuna.*", "yfinance.*", "pyarrow.*"]
+module = ["lightgbm.*", "sklearn.*", "mlflow.*", "optuna.*", "yfinance.*", "pyarrow.*", "altair.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest

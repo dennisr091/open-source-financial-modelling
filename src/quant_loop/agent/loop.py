@@ -223,7 +223,12 @@ class ResearchLoop:
             promote_as="champion" if report.passed_gate else None,
             report=report,
             texts={"candidate.py": p.code, "hypothesis.txt": p.hypothesis},
-            extra={"candidate_path": str(path), "hypothesis": p.hypothesis},
+            extra={
+                "candidate_path": str(path),
+                "hypothesis": p.hypothesis,
+                "deflated_sharpe_pvalue": report.deflated_sharpe_pvalue,
+                "max_corr_with_live": report.max_corr_with_live,
+            },
         )
         status: Status = "accepted" if report.passed_gate else "rejected"
         mem.record(spec.name, p.code, status, hypothesis=p.hypothesis, stage="gate",

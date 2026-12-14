@@ -160,6 +160,32 @@ def _shadow(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ui(args: argparse.Namespace) -> int:
+    import os
+    import subprocess
+
+    try:
+        import streamlit  # noqa: F401
+    except ImportError:
+        print("the web interface needs the 'ui' extra: uv sync --extra ui")
+        return 2
+    app = Path(__file__).parent / "ui" / "app.py"
+    env = {
+        **os.environ,
+        "QUANT_LOOP_CONFIG_DIR": str(args.config_dir),
+        "QUANT_LOOP_REGISTRY": str(args.registry),
+        "QUANT_LOOP_WORKSPACE": str(args.workspace),
+        "STREAMLIT_BROWSER_GATHER_USAGE_STATS": "false",
+    }
+    cmd = [
+        sys.executable, "-m", "streamlit", "run", str(app),
+        "--browser.gatherUsageStats=false",
+        f"--server.port={args.port}",
+        "--server.address=127.0.0.1",
+    ]  # fmt: skip
+    return subprocess.call(cmd, env=env)  # noqa: S603 - fixed argv, no shell
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="quant-loop",
@@ -193,6 +219,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--monitor-reference-end", default=None, help="ISO date ending the PSI reference"
     )
 
+    ui = sub.add_parser("ui", help="open the local web interface (needs the 'ui' extra)")
+    ui.add_argument("--config-dir", type=Path, default=Path("configs"))
+    ui.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
+    ui.add_argument("--workspace", type=Path, default=Path("."))
+    ui.add_argument("--port", type=int, default=8501)
+
     args = parser.parse_args(argv)
     if args.command == "doctor":
         return _doctor(args.config_dir)
@@ -202,6 +234,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _loop(args)
     if args.command == "shadow":
         return _shadow(args)
+    if args.command == "ui":
+        return _ui(args)
     parser.print_help()
     return 0
 

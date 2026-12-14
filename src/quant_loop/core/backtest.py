@@ -293,6 +293,7 @@ class StrategyMetrics:
     n_days: int
     net_returns: FloatArray = field(repr=False)
     predictions: pl.DataFrame = field(repr=False)
+    daily: pl.DataFrame | None = field(default=None, repr=False)  # date, gross, cost, net
 
 
 def evaluate_predictions(
@@ -324,4 +325,5 @@ def evaluate_predictions(
         n_days=bt.n_days,
         net_returns=bt.net_returns,
         predictions=predictions,
+        daily=bt.daily,
     )

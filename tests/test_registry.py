@@ -116,3 +116,13 @@ def test_end_to_end_baseline_logs_to_mlflow(
     # rerunning does not replace an existing champion
     run_baselines(small_configs(), registry, panel=medium_panel, model_kinds=("ridge",))
     assert registry.champion().run_id == champ.run_id  # type: ignore[union-attr]
+
+
+def test_paths_survive_cwd_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    reg = ModelRegistry("relative/reg")
+    run_id = reg.log_experiment("m", {}, {}, predictions=_preds(1.0))
+    reg.promote("m", run_id, ["f"], "ridge")
+    monkeypatch.chdir("/")
+    again = ModelRegistry(tmp_path / "relative/reg")
+    assert set(again.active_predictions()) == {"m"}
