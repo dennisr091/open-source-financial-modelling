@@ -22,9 +22,7 @@ def test_yfinance_source_uses_configured_symbols_and_inclusive_end(
         return small_panel
 
     monkeypatch.setattr(adapters, "fetch_yfinance", fake_fetch)
-    monkeypatch.setattr(
-        adapters, "utc_now", lambda: datetime(2021, 1, 1, tzinfo=UTC)
-    )
+    monkeypatch.setattr(adapters, "utc_now", lambda: datetime(2021, 1, 1, tzinfo=UTC))
     cfg = UniverseConfig(
         source=SourceConfig(
             kind="yfinance",
@@ -60,9 +58,7 @@ def test_yfinance_source_uses_openbb_symbols(
 
     monkeypatch.setattr(screeners, "openbb_nasdaq_symbols", fake_screen)
     monkeypatch.setattr(adapters, "fetch_yfinance", fake_fetch)
-    monkeypatch.setattr(
-        adapters, "utc_now", lambda: datetime(2021, 1, 1, tzinfo=UTC)
-    )
+    monkeypatch.setattr(adapters, "utc_now", lambda: datetime(2021, 1, 1, tzinfo=UTC))
     cfg = UniverseConfig(
         source=SourceConfig(kind="yfinance", start_date="2017-01-03", end_date="2020-12-30")
     )

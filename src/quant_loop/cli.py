@@ -164,6 +164,49 @@ def _shadow(args: argparse.Namespace) -> int:
     return 0
 
 
+def _publish(args: argparse.Namespace) -> int:
+    import json
+
+    from quant_loop.pipeline import Configs
+    from quant_loop.production.monitor import MonitoringConfig
+    from quant_loop.production.publish import (
+        PublishError,
+        SurTarget,
+        build_payload,
+        latest_ranking,
+        publish,
+    )
+    from quant_loop.registry.store import ModelRegistry
+
+    cfg = Configs.load(args.config_dir)
+    if cfg.universe.source.kind == "synthetic":
+        print("[publish] refused: the data source is synthetic; its symbols are not real tickers")
+        return 2
+    mon = MonitoringConfig.from_yaml(args.config_dir / "monitoring.yaml")
+    registry = ModelRegistry(args.registry)
+    champ = registry.champion()
+    if champ is None:
+        print("[publish] no champion in the registry: run `quant-loop baseline` first")
+        return 2
+    files = sorted(Path(mon.shadow.output_dir).glob(f"forecast_*_{champ.name}.parquet"))
+    try:
+        if not files:
+            raise PublishError("no shadow forecasts yet: run `quant-loop shadow` first")
+        forecasts = pl.concat([pl.read_parquet(f) for f in files], how="diagonal_relaxed")
+        ranking = latest_ranking(forecasts, champ.name)
+        metrics = registry.run(champ.run_id)["metrics"]
+        payload = build_payload(ranking, champ.name, metrics, source=cfg.universe.source.kind)
+        if args.dry_run:
+            print(json.dumps(payload, indent=2))
+            return 0
+        answer = publish(payload, SurTarget.from_env())
+    except PublishError as exc:
+        print(f"[publish] {exc}")
+        return 1
+    print(f"[publish] sent {payload['universe']} symbols for {payload['asof']} to Sur: {answer}")
+    return 0
+
+
 def _ui(args: argparse.Namespace) -> int:
     import os
     import subprocess
@@ -223,6 +266,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--monitor-reference-end", default=None, help="ISO date ending the PSI reference"
     )
 
+    pub = sub.add_parser(
+        "publish", help="send the latest shadow ranking to Sur (SUR_URL, SUR_SIGNALS_TOKEN)"
+    )
+    pub.add_argument("--config-dir", type=Path, default=Path("configs"))
+    pub.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
+    pub.add_argument("--dry-run", action="store_true", help="print the payload, send nothing")
+
     ui = sub.add_parser("ui", help="open the local web interface (needs the 'ui' extra)")
     ui.add_argument("--config-dir", type=Path, default=Path("configs"))
     ui.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
@@ -238,6 +288,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _loop(args)
     if args.command == "shadow":
         return _shadow(args)
+    if args.command == "publish":
+        return _publish(args)
     if args.command == "ui":
         return _ui(args)
     parser.print_help()

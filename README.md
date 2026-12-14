@@ -218,6 +218,26 @@ the sidebar to have your Ollama/vLLM model rewrite it. The interpreter gives the
 the fact sheet, and falls back to the template if the rewrite contains any number that
 isn't in the facts.
 
+### Publish the ranking to Sur (optional)
+
+`quant-loop publish` sends the champion's latest shadow ranking (symbols, scores, buckets)
+and its out-of-sample health (IC, net Sharpe, drawdown, turnover) to
+[Sur](https://github.com/dennisr091/atalaya), which shows it in its Ideas tab. Nothing else
+leaves your machine. It refuses to publish rankings built on synthetic data.
+
+```bash
+export SUR_URL=https://sur.nina-labs.workers.dev
+export SUR_SIGNALS_TOKEN=the-same-value-as-sur-SIGNALS_TOKEN
+export SUR_ACCESS_CLIENT_ID=cloudflare-access-service-token-id
+export SUR_ACCESS_CLIENT_SECRET=cloudflare-access-service-token-secret
+uv run quant-loop shadow --registry artifacts/registry-openbb
+uv run quant-loop publish --registry artifacts/registry-openbb --dry-run
+uv run quant-loop publish --registry artifacts/registry-openbb
+```
+
+`--dry-run` prints the JSON without sending it. The two `SUR_ACCESS_*` variables are a
+Cloudflare Access service token; they are needed only while Sur sits behind Access.
+
 ## Roadmap
 
 - [x] **Phase 1:** open-source scaffold, CI, configs, governance docs
