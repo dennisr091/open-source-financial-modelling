@@ -118,7 +118,7 @@ class ScreenerConfig(_Frozen):
 
 
 class SourceConfig(_Frozen):
-    kind: Literal["synthetic", "parquet", "yfinance"] = "synthetic"
+    kind: Literal["synthetic", "parquet", "yfinance", "tiingo"] = "synthetic"
     parquet_glob: str = "data/raw/*.parquet"
     screener: ScreenerConfig = ScreenerConfig()
     symbols: tuple[str, ...] = (
@@ -183,6 +183,9 @@ class UniverseConfig(_Frozen):
     synthetic: SyntheticConfig = SyntheticConfig()
     filters: FilterConfig = FilterConfig()
     delisted: DelistedConfig = DelistedConfig()
+    #: Settings for ``source.kind: tiingo``; validated by quant_loop.data.tiingo.TiingoConfig
+    #: (outside the core) so adapter options can change without a core review.
+    tiingo: dict[str, Any] = Field(default_factory=dict)
 
 
 # ---- evaluation.yaml

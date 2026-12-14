@@ -52,8 +52,13 @@ class Configs:
     @classmethod
     def load(cls, config_dir: str | Path = "configs") -> Configs:
         d = Path(config_dir)
+        universe = UniverseConfig.from_yaml(d / "universe.yaml")
+        if universe.source.kind == "tiingo":
+            from quant_loop.data.tiingo import TiingoConfig
+
+            TiingoConfig.model_validate(universe.tiingo)  # fail fast on a bad tiingo: block
         return cls(
-            universe=UniverseConfig.from_yaml(d / "universe.yaml"),
+            universe=universe,
             evaluation=EvaluationConfig.from_yaml(d / "evaluation.yaml"),
             gates=PromotionGatesConfig.from_yaml(d / "promotion_gates.yaml"),
         )
@@ -91,6 +96,21 @@ def load_panel(cfg: UniverseConfig) -> pl.DataFrame:
             symbols = list(cfg.source.symbols)
         panel = fetch_yfinance(symbols, start, end + timedelta(days=1))
         return panel.filter(pl.col("known_at") <= utc_now())
+    if cfg.source.kind == "tiingo":
+        from datetime import date
+
+        from quant_loop.data.adapters import utc_now
+        from quant_loop.data.tiingo import TiingoConfig, load_tiingo_panel
+
+        now = utc_now()
+        start = date.fromisoformat(cfg.source.start_date)
+        end = (
+            date.fromisoformat(cfg.source.end_date)
+            if cfg.source.end_date is not None
+            else now.date()
+        )
+        result = load_tiingo_panel(TiingoConfig.model_validate(cfg.tiingo), start, end, now=now)
+        return result.panel.filter(pl.col("known_at") <= now)
     raise ValueError(f"unsupported data source: {cfg.source.kind}")
 
 
