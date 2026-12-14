@@ -26,6 +26,7 @@ from quant_loop.fundamentals.features import (
     fundamental_columns,
     fundamental_features,
 )
+from quant_loop.fundamentals.loader import fundamentals_symbols
 from quant_loop.fundamentals.pit import FundamentalsTable
 from quant_loop.pipeline import FittedModel
 from quant_loop.registry.store import ActiveModel, ModelRegistry
@@ -66,7 +67,7 @@ def compute_model_features(
             raise ShadowInferenceError(
                 f"{model.name} uses fundamentals; configure SEC access (SEC_USER_AGENT)"
             )
-        table = fundamentals(sorted(set(base["symbol"].to_list())))
+        table = fundamentals(fundamentals_symbols(base))
     if wanted_fund and table is not None:
         out, _ = build_features(out, fundamental_features(table, wanted_fund))
     if cand_needs_fund and table is not None:

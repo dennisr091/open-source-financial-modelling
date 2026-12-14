@@ -575,3 +575,12 @@ def test_json_roundtrip_of_cached_facts(tmp_path: Path) -> None:
     p.write_text(json.dumps(data))
     a = facts_from_companyfacts(json.loads(p.read_text()), "X")
     assert a.equals(facts_from_companyfacts(data, "X"))
+
+
+def test_delisted_symbols_get_no_fundamentals() -> None:
+    from quant_loop.fundamentals.loader import fundamentals_symbols
+
+    panel = pl.DataFrame(
+        {"symbol": ["A", "A", "B", "B"], "is_delisted": [False, False, False, True]}
+    )
+    assert fundamentals_symbols(panel) == ["A"]

@@ -22,6 +22,21 @@ SPLIT_SCHEMA: dict[str, pl.DataType] = {
 }
 
 
+#: Price sources whose bars are split-adjusted to today's share basis.
+SPLIT_ADJUSTED_SOURCES = frozenset({"yfinance", "tiingo"})
+
+
+def fundamentals_symbols(panel: pl.DataFrame) -> list[str]:
+    """Symbols to fetch fundamentals for: those without a delisting row in ``panel``.
+
+    SEC's ticker file maps *today's* tickers to companies. A delisted ticker may since have
+    been reused by another company, so mapping it would attach the wrong company's filings.
+    Delisted symbols therefore get no fundamentals (their ratios stay empty).
+    """
+    delisted = set(panel.filter(pl.col("is_delisted"))["symbol"].to_list())
+    return sorted(set(panel["symbol"].to_list()) - delisted)
+
+
 class FundamentalsCoverageWarning(UserWarning):
     """Some symbols have no SEC US-GAAP facts (e.g. foreign filers); their ratios are null."""
 
@@ -83,7 +98,7 @@ def fundamentals_for_symbols(
     if source_kind == "synthetic":
         raise ValueError("fundamentals need real tickers; the data source is synthetic")
     cfg = FundamentalsConfig.from_yaml(Path(config_dir) / CONFIG_FILE)
-    adjust = cfg.adjust_shares_for_splits and source_kind == "yfinance"
+    adjust = cfg.adjust_shares_for_splits and source_kind in SPLIT_ADJUSTED_SOURCES
     return load_fundamentals(cfg.model_copy(update={"adjust_shares_for_splits": adjust}), symbols)
 
 

@@ -52,7 +52,7 @@ def _doctor(config_dir: Path) -> int:
 
 def _baseline(config_dir: Path, registry_dir: Path, with_fundamentals: bool | None = None) -> int:
     from quant_loop.fundamentals.config import CONFIG_FILE, FundamentalsConfig
-    from quant_loop.fundamentals.loader import fundamentals_for_symbols
+    from quant_loop.fundamentals.loader import fundamentals_for_symbols, fundamentals_symbols
     from quant_loop.fundamentals.pit import FundamentalsTable
     from quant_loop.fundamentals.sec import SecError
     from quant_loop.pipeline import Configs, load_panel, run_baselines
@@ -68,7 +68,7 @@ def _baseline(config_dir: Path, registry_dir: Path, with_fundamentals: bool | No
     panel = load_panel(cfg.universe)
     table: FundamentalsTable | None = None
     if use_fund:
-        symbols = sorted(set(panel["symbol"].to_list()))
+        symbols = fundamentals_symbols(panel)
         try:
             table = fundamentals_for_symbols(config_dir, symbols, cfg.universe.source.kind)
         except (SecError, ValueError) as exc:
@@ -94,7 +94,7 @@ def _loop(args: argparse.Namespace) -> int:
     from quant_loop.agent.proposer import make_proposer
     from quant_loop.agent.runner import CandidateRunner, ContainerRunner, UnsafeLocalRunner
     from quant_loop.fundamentals.config import CONFIG_FILE, FundamentalsConfig
-    from quant_loop.fundamentals.loader import fundamentals_for_symbols
+    from quant_loop.fundamentals.loader import fundamentals_for_symbols, fundamentals_symbols
     from quant_loop.fundamentals.sec import SecError
     from quant_loop.pipeline import Configs, load_panel
     from quant_loop.registry.store import ModelRegistry
@@ -128,7 +128,7 @@ def _loop(args: argparse.Namespace) -> int:
         args.fundamentals is None
         and FundamentalsConfig.from_yaml(args.config_dir / CONFIG_FILE).enabled
     ):
-        symbols = sorted(set(panel["symbol"].to_list()))
+        symbols = fundamentals_symbols(panel)
         try:
             table = fundamentals_for_symbols(args.config_dir, symbols, cfg.universe.source.kind)
         except (SecError, ValueError) as exc:

@@ -211,6 +211,8 @@ annual, year-to-date and quarterly figures. Market value is that day's close tim
 reported share count; share counts are put on the same split basis as Yahoo's split-adjusted
 prices. A ratio is left empty when its newest period ended more than `max_staleness_days`
 ago, or when SEC has no US-GAAP facts for the company (foreign filers such as 20-F filers).
+Delisted symbols (for example from the Tiingo source) get no fundamentals: SEC's ticker file
+maps today's tickers, and a delisted ticker may since belong to another company.
 
 SEC asks automated clients to identify themselves. Set `SEC_USER_AGENT` to a contact SEC can
 reach you at (for example an email address); requests are sent as
