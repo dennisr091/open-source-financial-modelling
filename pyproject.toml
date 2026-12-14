@@ -1,0 +1,122 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "quant-loop"
+version = "0.1.0.dev0"
+description = "Open-source, leakage-guarded, self-improving stock return forecasting research pipeline (research only, not financial advice)."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "quant-loop contributors" }]
+keywords = ["quant", "forecasting", "backtesting", "walk-forward", "leakage", "autoML", "research"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+dependencies = [
+    "duckdb>=1.1",
+    "polars>=1.10",
+    "pyarrow>=17",
+    "numpy>=1.26",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "scikit-learn>=1.5",
+    "lightgbm>=4.5",
+    "optuna>=4.0",
+    "mlflow>=2.16",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+# Optional public data hooks. These sources are NOT survivorship-bias-free;
+# quant-loop emits explicit warnings whenever they are used.
+public-data = [
+    "yfinance>=0.2.40",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pytest>=8.3",
+    "types-PyYAML>=6.0",
+]
+
+[project.scripts]
+quant-loop = "quant_loop.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/dennisr091/open-source-financial-modelling"
+Issues = "https://github.com/dennisr091/open-source-financial-modelling/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/quant_loop"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["data/", "workspace/candidates/*", "mlruns/", ".github/"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+extend-exclude = ["workspace/candidates"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "SIM",      # simplify
+    "NPY",      # numpy-specific
+    "RUF",      # ruff-specific
+    "S",        # bandit (security) - relevant: we execute generated code
+    "PT",       # pytest style
+]
+ignore = [
+    "S101",     # assert is fine in tests and invariants
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "PT011"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+pretty = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["lightgbm.*", "sklearn.*", "mlflow.*", "optuna.*", "yfinance.*", "pyarrow.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = [
+    "slow: long-running end-to-end tests",
+    "sandbox: requires a working Podman/Docker engine",
+]
+filterwarnings = [
+    "error::quant_loop.SurvivorshipBiasWarning",
+]

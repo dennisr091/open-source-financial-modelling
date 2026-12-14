@@ -1,0 +1,32 @@
+# Autonomous proposer loop. Consumed by agent/* (Phase 4).
+
+proposer:
+  # mock | openai_compatible
+  # `mock` is deterministic and used in CI. `openai_compatible` talks to a local
+  # Ollama or vLLM server; no paid cloud API is needed.
+  kind: mock
+  base_url: http://localhost:11434/v1   # Ollama default; vLLM is usually :8000/v1
+  model: qwen2.5-coder:7b               # any local open-weights coding model
+  temperature: 0.4
+  max_tokens: 2048
+  request_timeout_s: 120
+
+sandbox:
+  # podman (rootless, default) | docker
+  engine: podman
+  image: localhost/quant-loop-sandbox:0.1
+  network: none
+  read_only_rootfs: true
+  memory: 2g
+  cpus: 1.0
+  pids_limit: 128
+  timeout_s: 300
+
+paths:
+  candidates_dir: workspace/candidates
+  memory_db: workspace/agent_memory.sqlite
+  # The loop never mounts or reads data/vault_holdout.
+
+loop:
+  max_iterations: 10
+  stop_after_consecutive_failures: 5

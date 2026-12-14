@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/dennisr091/open-source-financial-modelling/security/advisories/new
+    about: Sandbox escapes and validator bypasses must be reported privately.

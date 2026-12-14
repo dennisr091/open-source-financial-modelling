@@ -1,0 +1,30 @@
+# Promotion gates. Consumed by core/gatekeeper.py. A candidate is promoted only if it
+# satisfies ALL of the following simultaneously, on out-of-sample walk-forward results.
+
+beat_baseline:
+  # 1. OOS mean rank IC and net Sharpe (after costs) must exceed the active baseline.
+  min_ic_improvement: 0.0          # candidate_ic - baseline_ic must be > this
+  min_net_sharpe_improvement: 0.0  # candidate_sharpe - baseline_sharpe must be > this
+  # Absolute floors, so "better than a bad baseline" is not enough.
+  min_mean_oos_ic: 0.005
+  min_net_sharpe: 0.0
+
+deflated_sharpe:
+  # 2. Deflated Sharpe Ratio p-value, with the number of trials taken from the
+  #    cumulative experiment count recorded in agent/memory.py.
+  max_pvalue: 0.05
+
+correlation:
+  # 3. OOS prediction correlation against EVERY active model in the registry.
+  max_prediction_corr_with_live: 0.70
+
+leakage:
+  # 4. Future-perturbation canary: number of allowed failures (must stay zero).
+  max_canary_failures: 0
+  n_random_cutoffs: 5
+
+risk:
+  max_daily_turnover: 0.50
+  max_drawdown: 0.35
+
+costs_bps_per_side_range: [5.0, 10.0]

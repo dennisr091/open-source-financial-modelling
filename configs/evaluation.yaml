@@ -1,0 +1,39 @@
+# Walk-forward evaluation protocol. Consumed by core/splitter.py and core/backtest.py.
+
+target:
+  # 5-trading-day forward return, minus the cross-sectional (equal-weight) mean, then
+  # converted to a cross-sectional rank in [0, 1] on each date.
+  horizon_days: 5
+  market_neutral: true
+  cross_sectional_rank: true
+
+walk_forward:
+  scheme: expanding          # expanding | rolling
+  min_train_days: 504        # ~2 years
+  rolling_train_days: 756    # used only when scheme == rolling
+  test_days: 63              # ~1 quarter per fold
+  step_days: 63
+  # Purge gap in trading days between the last training label and the first test
+  # observation. Must be >= target.horizon_days (and >= 5) so labels never overlap.
+  purge_days: 5
+  # Extra embargo after each test block before its dates may be reused for training
+  # (relevant for purged K-fold during hyper-parameter search).
+  embargo_days: 5
+
+preprocessing:
+  # All scalers/normalisers are fit strictly inside each training fold.
+  fit_scope: train_fold_only
+  winsorize_quantiles: [0.01, 0.99]
+
+portfolio:
+  construction: long_short_quantile
+  quantile: 0.2              # long top 20%, short bottom 20%
+  rebalance_every_days: 5
+  execution_lag_days: 1      # signal at close t is traded at close t+1
+
+costs:
+  # Charged per side on traded notional. The gate requires 5-10 bps per side in total.
+  commission_bps: 2.0
+  slippage_bps: 5.0
+
+annualization_days: 252

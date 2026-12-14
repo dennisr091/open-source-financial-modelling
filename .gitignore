@@ -1,0 +1,43 @@
+# --- Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.python-version
+
+# --- Tooling caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Local data: snapshots and the sealed holdout vault never enter git
+data/raw/*
+data/snapshots/*
+data/vault_holdout/*
+!data/raw/.gitkeep
+!data/snapshots/.gitkeep
+!data/vault_holdout/.gitkeep
+*.parquet
+*.duckdb
+*.duckdb.wal
+
+# --- Experiment tracking / agent state
+mlruns/
+mlartifacts/
+mlflow.db
+agent_memory.sqlite*
+artifacts/
+shadow_forecasts/
+
+# --- Mutable workspace: generated candidates are local scratch
+workspace/candidates/*
+!workspace/candidates/.gitkeep
+
+# --- Editors / OS
+.idea/
+.vscode/
+.DS_Store

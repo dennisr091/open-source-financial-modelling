@@ -1,0 +1,38 @@
+# Asset universe definition. Consumed by core/data_pit.py (Phase 2).
+#
+# Standard long-format Parquet schema (one row per symbol per date):
+#   symbol (str), date (date), known_at (datetime, UTC), open, high, low, close (float64),
+#   volume (float64), is_delisted (bool)
+# `known_at` is the earliest moment a row could have been observed. Every query is
+# filtered with `known_at <= as_of`, which makes restatements and late prints safe.
+
+source:
+  # synthetic | parquet | yfinance   (yfinance requires the `public-data` extra and
+  # triggers a SurvivorshipBiasWarning because it omits delisted symbols)
+  kind: synthetic
+  parquet_glob: data/raw/*.parquet
+
+synthetic:
+  seed: 20240101
+  n_symbols: 200
+  start_date: "2015-01-02"
+  end_date: "2022-12-30"
+  # Annual probability that a live symbol delists; the delisting day carries a
+  # terminal return drawn from `delisting_return_range`.
+  annual_delisting_rate: 0.04
+  delisting_return_range: [-0.95, -0.30]
+  # Fraction of symbols that list after start_date (staggered IPOs).
+  late_listing_fraction: 0.15
+
+filters:
+  # Evaluated point-in-time on each date using only trailing data.
+  min_price: 2.0
+  min_median_dollar_volume_20d: 1.0e6
+  min_history_days: 60
+
+delisted:
+  # Delisted symbols stay in the history up to and including their final day,
+  # so their terminal returns are realised by any open position (no survivorship bias).
+  keep_in_history: true
+  # Positions still open after the final row are closed at the last price.
+  liquidate_on_delisting: true
