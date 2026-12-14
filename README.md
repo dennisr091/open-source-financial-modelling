@@ -93,7 +93,7 @@ checks:
 ```bash
 git clone https://github.com/dennisr091/open-source-financial-modelling.git quant-loop
 cd quant-loop
-uv sync --extra ui
+uv sync --extra ui --extra public-data --extra openbb-screener
 uv run quant-loop doctor
 uv run ruff check . && uv run mypy src/ && uv run pytest -v
 ```
@@ -101,12 +101,42 @@ uv run ruff check . && uv run mypy src/ && uv run pytest -v
 The command blocks in this README have no inline `#` comments, so they paste safely into
 zsh, the default macOS shell.
 
-The optional public-data hooks are **not** survivorship-bias-free, and using them emits a
-`SurvivorshipBiasWarning`:
+Synthetic prices are controlled fake data: they let you test the data pipeline, leakage
+checks, backtests, and research loop without network access or a paid market-data account.
+They have no real ticker symbols and cannot show whether a strategy works in real markets.
+
+The default config uses real tickers in Shadow & monitoring. OpenBB screens the current US
+listings and selects up to 25 by market cap; Yahoo Finance provides historical daily prices.
+The configured dates cover prices from 2015 through the latest completed data by default.
+
+```yaml
+source:
+  kind: yfinance
+  screener:
+    kind: openbb_nasdaq
+    exchange: all
+    market_cap: all
+    max_symbols: 25
+  start_date: "2015-01-02"
+  end_date: null
+```
+
+Set `screener.kind` to `manual` to use the configured `source.symbols` list instead.
+Yahoo Finance is a free-data hook, not a point-in-time institutional dataset: it may omit
+delisted companies and its adjusted prices reflect current information. OpenBB's screen
+returns current listings, not historical membership. Backtests using these data are
+exploratory and survivorship-biased. Use a **separate registry** for real-data baselines so
+the app cannot accidentally reuse a champion trained on synthetic prices:
 
 ```bash
-uv sync --extra public-data
+uv run quant-loop baseline --registry artifacts/registry-openbb
+uv run quant-loop shadow --registry artifacts/registry-openbb
+uv run quant-loop ui --registry artifacts/registry-openbb
 ```
+
+Changing the configured symbols to a screener's current results does not make that
+historical universe point-in-time. For unbiased historical evaluation, the screener must
+provide dated historical membership, including removed and delisted tickers.
 
 ### Local LLM (optional, for the autonomous loop)
 
@@ -126,8 +156,8 @@ becomes champion), then write the latest shadow forecasts (no orders) and run a 
 check:
 
 ```bash
-uv run quant-loop baseline
-uv run quant-loop shadow
+uv run quant-loop baseline --registry artifacts/registry-openbb
+uv run quant-loop shadow --registry artifacts/registry-openbb
 ```
 
 The research loop (propose, validate, sandbox, canary, gate) needs a container engine.
@@ -135,7 +165,7 @@ Build the sandbox image once with rootless Podman (the default):
 
 ```bash
 podman build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
-uv run quant-loop loop --iterations 7
+uv run quant-loop loop --iterations 7 --registry artifacts/registry-openbb
 ```
 
 On macOS, install Podman with `brew install podman`, then run `podman machine init` and
@@ -144,11 +174,12 @@ arguments) and run the loop with the engine set to Docker:
 
 ```bash
 docker build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
-QUANT_LOOP_SANDBOX_ENGINE=docker uv run quant-loop loop --iterations 7
+QUANT_LOOP_SANDBOX_ENGINE=docker uv run quant-loop loop --iterations 7 --registry artifacts/registry-openbb
 ```
 
-Each run is logged to a local MLflow store under `artifacts/registry/` (telemetry disabled). Browse it with
-`uv run mlflow ui --backend-store-uri sqlite:///artifacts/registry/mlflow.db`.
+Each run is logged to a local MLflow store under `artifacts/registry-openbb/` (telemetry
+disabled). Browse it with
+`uv run mlflow ui --backend-store-uri sqlite:///artifacts/registry-openbb/mlflow.db`.
 
 ### Interface and plain-language explanations
 
@@ -156,8 +187,8 @@ Start the interface. It opens http://127.0.0.1:8501 and is reachable only from y
 machine:
 
 ```bash
-uv sync --extra ui
-uv run quant-loop ui
+uv sync --extra ui --extra public-data --extra openbb-screener
+uv run quant-loop ui --registry artifacts/registry-openbb
 ```
 
 The interface has five tabs:

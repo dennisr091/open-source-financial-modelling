@@ -23,6 +23,7 @@ def env_dirs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     cfg_dir = tmp / "configs"
     shutil.copytree(ROOT / "configs", cfg_dir)
     uni = yaml.safe_load((cfg_dir / "universe.yaml").read_text())
+    uni["source"]["kind"] = "synthetic"
     uni["synthetic"].update(n_symbols=60, start_date="2017-01-02", end_date="2020-12-31")
     (cfg_dir / "universe.yaml").write_text(yaml.safe_dump(uni))
     ev = yaml.safe_load((cfg_dir / "evaluation.yaml").read_text())

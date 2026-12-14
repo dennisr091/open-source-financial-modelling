@@ -18,7 +18,8 @@ from quant_loop.agent.memory import ExperimentMemory
 from quant_loop.agent.proposer import _MOCK, MockProposer
 from quant_loop.agent.runner import UnsafeLocalRunner
 from quant_loop.core.gatekeeper import CoreIntegrityError, hash_tree
-from quant_loop.pipeline import Configs, load_panel
+from quant_loop.data.synthetic import generate_panel
+from quant_loop.pipeline import Configs
 from quant_loop.registry.store import ModelRegistry
 from tests.test_registry import small_configs
 
@@ -95,7 +96,7 @@ def test_planted_signal_is_found_on_full_sample(tmp_path: Path) -> None:
     (On the small test panel it is correctly rejected as not significant.)
     """
     cfg = Configs.load(Path(__file__).parents[1] / "configs")
-    panel = load_panel(cfg.universe)
+    panel = generate_panel(cfg.universe.synthetic)
     lp = ResearchLoop(
         cfg,
         AgentConfig(),

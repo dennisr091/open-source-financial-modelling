@@ -49,6 +49,10 @@ ui = [
     "streamlit>=1.40",
     "altair>=5.4",
 ]
+openbb-screener = [
+    "openbb-core>=2.0.0",
+    "openbb-nasdaq>=1.0.0",
+]
 
 [dependency-groups]
 dev = [

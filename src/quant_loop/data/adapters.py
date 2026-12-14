@@ -25,6 +25,11 @@ SURVIVORSHIP_MESSAGE = (
 )
 
 
+def _yfinance_symbol(symbol: str) -> str:
+    """Translate OpenBB class-share symbols to Yahoo Finance notation."""
+    return symbol.replace("/", "-")
+
+
 def load_byo_parquet(pattern: str | Path, *, survivorship_free: bool) -> pl.DataFrame:
     """Load and validate user-supplied Parquet files in the standard schema.
 
@@ -67,6 +72,26 @@ def from_daily_bars(
     missing = [c for c in required if c not in bars.columns]
     if missing:
         raise DataValidationError(f"missing columns: {missing}")
+    high_bound = pl.max_horizontal("open", "close")
+    low_bound = pl.min_horizontal("open", "close")
+    tolerance = pl.max_horizontal(
+        pl.col("open").abs(),
+        pl.col("high").abs(),
+        pl.col("low").abs(),
+        pl.col("close").abs(),
+        pl.lit(1.0),
+    ) * 1e-12
+    # Adjusted vendor bars can differ by a few floating-point ULPs at OHLC ties.
+    bars = bars.with_columns(
+        pl.when((pl.col("high") < high_bound) & ((high_bound - pl.col("high")) <= tolerance))
+        .then(high_bound)
+        .otherwise(pl.col("high"))
+        .alias("high"),
+        pl.when((pl.col("low") > low_bound) & ((pl.col("low") - low_bound) <= tolerance))
+        .then(low_bound)
+        .otherwise(pl.col("low"))
+        .alias("low"),
+    )
     out = bars.with_columns(
         (pl.col("date").cast(pl.Datetime("us")) + publication_lag)
         .dt.replace_time_zone("UTC")
@@ -92,9 +117,13 @@ def fetch_yfinance(symbols: list[str], start: date, end: date) -> pl.DataFrame: 
     except ImportError as exc:
         raise ImportError("install the optional extra: uv sync --extra public-data") from exc
     frames: list[pl.DataFrame] = []
+    missing: list[str] = []
     for sym in symbols:
-        raw: Any = yf.download(sym, start=start, end=end, auto_adjust=True, progress=False)
+        raw: Any = yf.download(
+            _yfinance_symbol(sym), start=start, end=end, auto_adjust=True, progress=False
+        )
         if raw is None or len(raw) == 0:
+            missing.append(sym)
             continue
         raw.columns = [c[0] if isinstance(c, tuple) else c for c in raw.columns]
         pdf = raw.reset_index()
@@ -110,7 +139,9 @@ def fetch_yfinance(symbols: list[str], start: date, end: date) -> pl.DataFrame: 
             )
         )
     if not frames:
-        raise ValueError("yfinance returned no data")
+        raise ValueError(f"Yahoo Finance returned no data for configured symbols: {symbols}")
+    if missing:
+        raise ValueError(f"Yahoo Finance returned no data for configured symbols: {missing}")
     return from_daily_bars(pl.concat(frames), survivorship_free=False, source="Yahoo Finance")
 
 

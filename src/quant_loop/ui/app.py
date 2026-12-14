@@ -555,6 +555,24 @@ def tab_shadow(ctx: AppContext) -> None:
 
     st.caption(TAB_INTRO["shadow"])
     st.markdown("Shadow mode writes forecasts to local files only. **No orders are placed.**")
+    source = ctx.cfg.universe.source
+    st.caption(
+        f"Data source: {source.kind} · Latest price date: {ctx.panel['date'].max()!s}"
+    )
+    if source.kind == "yfinance":
+        warning = (
+            "Yahoo Finance may omit delisted stocks and uses prices adjusted with current "
+            "information. "
+        )
+        if source.screener.kind == "openbb_nasdaq":
+            warning += (
+                "The OpenBB screen uses today's listings and market caps, so historical "
+                "backtests on this universe are survivorship-biased. "
+            )
+        st.warning(
+            warning + "Treat results as exploratory, not survivorship-bias-free.",
+            icon=":material/warning:",
+        )
     container = ContainerRunner(ctx.agent_cfg.sandbox)
     inf = ShadowInference(
         ctx.registry,
@@ -637,10 +655,6 @@ def tab_shadow(ctx: AppContext) -> None:
 def main() -> None:
     st.set_page_config(page_title="quant-loop", page_icon=":material/monitoring:", layout="wide")
     st.title("quant-loop")
-    st.caption(
-        "Research only. Not financial advice. Results on synthetic data say nothing "
-        "about real markets."
-    )
     with st.sidebar:
         st.header("Settings")
         st.toggle(
@@ -667,6 +681,21 @@ def main() -> None:
         st.error(f"Config directory {config_dir!r} not found.", icon=":material/error:")
         return
     ctx = get_context(config_dir, registry_dir, workspace)
+    if ctx.cfg.universe.source.kind == "synthetic":
+        st.caption(
+            "Research only. Not financial advice. Synthetic prices test the pipeline; "
+            "they say nothing about real markets."
+        )
+    elif ctx.cfg.universe.source.kind == "yfinance":
+        st.caption(
+            "Research only. Not financial advice. Forecasts use Yahoo Finance data and "
+            "may be survivorship-biased."
+        )
+    else:
+        st.caption(
+            f"Research only. Not financial advice. "
+            f"Data source: {ctx.cfg.universe.source.kind}."
+        )
     t0, t1, t2, t3, t4 = st.tabs(
         [
             ":material/flag: Start here",

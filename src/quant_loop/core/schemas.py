@@ -6,6 +6,7 @@ IMMUTABLE CORE. Changes require a second maintainer approval (see CONTRIBUTING.m
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal, Protocol, Self, runtime_checkable
 
@@ -109,9 +110,42 @@ class _Frozen(BaseModel):
 # ---- universe.yaml
 
 
+class ScreenerConfig(_Frozen):
+    kind: Literal["manual", "openbb_nasdaq"] = "openbb_nasdaq"
+    exchange: Literal["all", "nasdaq", "nyse", "amex"] = "all"
+    market_cap: Literal["all", "mega", "large", "mid", "small", "micro"] = "all"
+    max_symbols: int = Field(default=25, ge=1, le=500)
+
+
 class SourceConfig(_Frozen):
     kind: Literal["synthetic", "parquet", "yfinance"] = "synthetic"
     parquet_glob: str = "data/raw/*.parquet"
+    screener: ScreenerConfig = ScreenerConfig()
+    symbols: tuple[str, ...] = (
+        "AAPL",
+        "AMZN",
+        "GOOGL",
+        "JPM",
+        "META",
+        "MSFT",
+        "NVDA",
+        "WMT",
+        "XOM",
+    )
+    start_date: str = "2015-01-02"
+    end_date: str | None = None
+
+    @model_validator(mode="after")
+    def _check_yfinance(self) -> Self:
+        if self.kind == "yfinance":
+            if self.screener.kind == "manual" and not self.symbols:
+                raise ValueError("yfinance source requires at least one symbol")
+            if len(set(self.symbols)) != len(self.symbols):
+                raise ValueError("yfinance source symbols must be unique")
+            start = date.fromisoformat(self.start_date)
+            if self.end_date is not None and start >= date.fromisoformat(self.end_date):
+                raise ValueError("yfinance start_date must precede end_date")
+        return self
 
 
 class SyntheticConfig(_Frozen):

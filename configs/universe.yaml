@@ -9,8 +9,18 @@
 source:
   # synthetic | parquet | yfinance   (yfinance requires the `public-data` extra and
   # triggers a SurvivorshipBiasWarning because it omits delisted symbols)
-  kind: synthetic
+  kind: yfinance
   parquet_glob: data/raw/*.parquet
+  screener:
+    # openbb_nasdaq selects current listings; use manual to use the symbols below.
+    kind: openbb_nasdaq
+    exchange: all
+    market_cap: all
+    max_symbols: 25
+  symbols: [AAPL, AMZN, GOOGL, JPM, META, MSFT, NVDA, WMT, XOM]
+  start_date: "2015-01-02"
+  # Inclusive; null means through the latest completed data available.
+  end_date: null
 
 synthetic:
   seed: 20240101

@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
+from quant_loop import SurvivorshipBiasWarning
 from quant_loop.baselines.features import BASELINE_FEATURES, build_features
 from quant_loop.baselines.models import (
     LIGHTGBM_HINT,
@@ -66,7 +67,31 @@ def load_panel(cfg: UniverseConfig) -> pl.DataFrame:
         from quant_loop.data.adapters import load_byo_parquet
 
         return load_byo_parquet(cfg.source.parquet_glob, survivorship_free=True)
-    raise ValueError("yfinance panels must be built explicitly via data.adapters.fetch_yfinance")
+    if cfg.source.kind == "yfinance":
+        from datetime import date, timedelta
+
+        from quant_loop.data.adapters import fetch_yfinance, utc_now
+        from quant_loop.data.screeners import openbb_nasdaq_symbols
+
+        start = date.fromisoformat(cfg.source.start_date)
+        end = (
+            date.fromisoformat(cfg.source.end_date)
+            if cfg.source.end_date is not None
+            else utc_now().date()
+        )
+        if cfg.source.screener.kind == "openbb_nasdaq":
+            symbols = openbb_nasdaq_symbols(cfg.source.screener)
+            warnings.warn(
+                "OpenBB Nasdaq screening uses today's listings and market caps. "
+                "Historical backtests on this selected universe are survivorship-biased.",
+                SurvivorshipBiasWarning,
+                stacklevel=2,
+            )
+        else:
+            symbols = list(cfg.source.symbols)
+        panel = fetch_yfinance(symbols, start, end + timedelta(days=1))
+        return panel.filter(pl.col("known_at") <= utc_now())
+    raise ValueError(f"unsupported data source: {cfg.source.kind}")
 
 
 @dataclass
