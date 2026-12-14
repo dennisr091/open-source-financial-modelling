@@ -160,8 +160,11 @@ uv sync --extra ui
 uv run quant-loop ui
 ```
 
-The interface has four tabs:
+The interface has five tabs:
 
+- **Start here:** a short introduction to what quant-loop does, how the pipeline works
+  (data, signals, model, honest test, gate), how to use it step by step, a progress
+  checklist that tells you the next step, and a glossary of terms in plain language.
 - **Overview:** the champion's out-of-sample equity curve, rolling IC, the active models,
   and a plain-language explanation of what the model does.
 - **Model lab:** pick signals and windows, choose Ridge or LightGBM, set costs and
@@ -170,6 +173,12 @@ The interface has four tabs:
   p-hack. You can promote a model only if it passed the gate.
 - **Research loop:** run the sandboxed loop and browse the experiment memory.
 - **Shadow & monitoring:** the latest long/short buckets and a drift and IC health check.
+
+Every number and setting has a ? tooltip that explains it in plain words. Gate verdicts are
+shown as a checklist (better, not luck, new, no peeking, within limits) so you can see
+which check failed and why. The dark theme in `.streamlit/config.toml` follows the
+ui-ux-pro-max guidance for data dashboards: high-contrast text, status shown with an icon
+and a label as well as color, and chart lines that also differ in dash style.
 
 The **interpreter** (`quant_loop.explain`) turns the model's maths (coefficients or
 importances, IC, Sharpe, drawdown, turnover, cost drag and gate verdict) into plain

@@ -41,8 +41,8 @@ from quant_loop.production.monitor import MonitoringConfig
 from quant_loop.registry.store import ModelRegistry
 
 # Palette slots (validated reference palette): 1 = blue, 2 = orange.
-SERIES_1 = "#257de0"
-SERIES_2 = "#f47230"
+SERIES_1 = "#338ced"  # dark-mode step of slot 1 (validated on #020617 and #0E1223)
+SERIES_2 = "#e76624"  # dark-mode step of slot 2
 
 
 @dataclass
@@ -326,3 +326,15 @@ def active_models_frame(registry: ModelRegistry) -> pl.DataFrame:
             for m in state.active.values()
         ]
     )
+
+
+def run_counts(memory: ExperimentMemory) -> tuple[int, int]:
+    """(model-lab runs, research-loop runs) recorded in the experiment memory."""
+    rows = memory.rows()
+    lab = sum(1 for r in rows if str(r["candidate"]).startswith("lab:"))
+    return lab, len(rows) - lab
+
+
+def has_forecasts(ctx: AppContext) -> bool:
+    out = ctx.workspace / ctx.monitoring.shadow.output_dir
+    return out.is_dir() and any(out.glob("forecast_*.parquet"))

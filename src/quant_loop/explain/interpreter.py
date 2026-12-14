@@ -138,7 +138,7 @@ def card_from_parts(
 # --------------------------------------------------------------------------- template
 
 
-def _ic_words(ic: float) -> str:
+def ic_words(ic: float) -> str:
     if ic < 0:
         return "negative: its rankings were worse than random"
     if ic < 0.01:
@@ -150,7 +150,7 @@ def _ic_words(ic: float) -> str:
     return "unusually strong; double-check it for look-ahead leakage"
 
 
-def _sharpe_words(sr: float) -> str:
+def sharpe_words(sr: float) -> str:
     if sr < 0:
         return "it lost money after costs"
     if sr < 0.5:
@@ -171,6 +171,7 @@ _REASON_RULES: tuple[tuple[str, str], ...] = (
     ("canary", "it peeks at future data"),
     ("turnover", "it trades too much"),
     ("drawdown", "its worst losing streak is too deep"),
+    ("costs of", "it was tested with unrealistic trading costs (the gate needs 5-10 bps)"),
 )  # fmt: skip
 
 
@@ -217,12 +218,12 @@ def template_explanation(card: ModelCard, max_features: int = 5) -> str:
         "",
         "**How it did on data it had never seen** "
         f"({card.n_days} trading days across {card.n_folds} walk-forward periods).",
-        f"- Ranking skill (IC) of {card.mean_oos_ic:.3f}: {_ic_words(card.mean_oos_ic)}. "
+        f"- Ranking skill (IC) of {card.mean_oos_ic:.3f}: {ic_words(card.mean_oos_ic)}. "
         "An IC of 1 would be a perfect ranking and 0 is a coin flip.",
         f"- Consistency (IC information ratio) of {card.ic_ir:.2f}: higher means the skill "
         "shows up more reliably from day to day.",
         f"- Net Sharpe ratio of {card.net_sharpe:.2f} after costs, "
-        f"{_sharpe_words(card.net_sharpe)}. Before costs it was {card.gross_sharpe:.2f}.",
+        f"{sharpe_words(card.net_sharpe)}. Before costs it was {card.gross_sharpe:.2f}.",
         f"- It trades about {card.daily_turnover * 100:.1f}% of the portfolio per day. At "
         f"{card.cost_bps_per_side:.0f} basis points per trade, costs take roughly "
         f"{drag:.1f}% per year.",

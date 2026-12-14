@@ -1,6 +1,7 @@
 """quant-loop web interface. Launch with ``quant-loop ui`` (needs the ``ui`` extra).
 
 Tabs:
+  * Start here: what quant-loop is, how to use it, progress checklist, glossary
   * Overview: champion metrics, equity curve, rolling IC, plain-language explanation
   * Model lab: change features / model / costs, run purged walk-forward, see the
     real promotion-gate verdict and an explanation; log or promote (gate permitting)
@@ -23,7 +24,7 @@ import polars as pl
 import streamlit as st
 
 from quant_loop.explain.cards import card_from_registry
-from quant_loop.explain.interpreter import ModelCard, explain
+from quant_loop.explain.interpreter import ModelCard, explain, plain_reason
 from quant_loop.ui.data import (
     SERIES_1,
     SERIES_2,
@@ -33,13 +34,42 @@ from quant_loop.ui.data import (
     champion_metrics,
     equity_frame,
     gross_vs_net,
+    has_forecasts,
     load_context,
     memory_frame,
     rolling_ic_frame,
+    run_counts,
     run_lab,
     save_lab,
     weights_frame,
 )
+from quant_loop.ui.guide import (
+    CHART_HELP,
+    GLOSSARY,
+    HOW_TO_USE,
+    INPUT_HELP,
+    INTRO,
+    METRIC_HELP,
+    PIPELINE,
+    STAGE_HELP,
+    STATUS_HELP,
+    TAB_INTRO,
+    gate_checklist,
+    next_step,
+    setup_steps,
+    verdict,
+)
+
+# Status is always shown as icon + word, never colour alone.
+STATUS_BADGE: dict[bool | None, str] = {
+    True: ":green[:material/check_circle: Pass]",
+    False: ":red[:material/cancel: Fail]",
+    None: ":gray[:material/remove: n/a]",
+}
+DONE_BADGE: dict[bool, str] = {
+    True: ":green[:material/check_circle:]",
+    False: ":gray[:material/radio_button_unchecked:]",
+}
 
 CONFIG_DIR = os.environ.get("QUANT_LOOP_CONFIG_DIR", "configs")
 REGISTRY_DIR = os.environ.get("QUANT_LOOP_REGISTRY", "artifacts/registry")
@@ -67,6 +97,12 @@ def line_chart(
             "series:N",
             scale=alt.Scale(domain=domain, range=colors),
             legend=alt.Legend(orient="top", title=None),
+        ),
+        # second series dashed, so the lines differ by more than hue
+        strokeDash=alt.StrokeDash(
+            "series:N",
+            scale=alt.Scale(domain=domain, range=[[1, 0], [6, 4]][: len(domain)]),
+            legend=None,
         ),
     )
     lines = base.mark_line(strokeWidth=2)
@@ -148,7 +184,7 @@ def show_explanation(ctx: AppContext, card: ModelCard) -> None:
     label = "local LLM" if exp.source == "llm" else "built-in template"
     st.caption(f"Explanation source: {label}")
     for w in exp.warnings:
-        st.warning(w, icon="⚠️")
+        st.warning(w, icon=":material/warning:")
 
 
 def metric_row(m: Any, ref: Any = None) -> None:
@@ -160,29 +196,112 @@ def metric_row(m: Any, ref: Any = None) -> None:
         diff = getattr(m, attr) - getattr(ref, attr)
         return f"{diff * 100:+.1f} pp vs champion" if pct else f"{diff:+.3f} vs champion"
 
-    c[0].metric("OOS rank IC", f"{m.mean_oos_ic:.4f}", delta("mean_oos_ic"))
-    c[1].metric("Net Sharpe", f"{m.net_sharpe:.2f}", delta("net_sharpe"))
+    c[0].metric(
+        "OOS rank IC",
+        f"{m.mean_oos_ic:.4f}",
+        delta("mean_oos_ic"),
+        help=METRIC_HELP["ic"],
+        border=True,
+    )
+    c[1].metric(
+        "Net Sharpe",
+        f"{m.net_sharpe:.2f}",
+        delta("net_sharpe"),
+        help=METRIC_HELP["sharpe"],
+        border=True,
+    )
     c[2].metric(
         "Max drawdown",
         f"{m.max_drawdown:.1%}",
         delta("max_drawdown", pct=True),
         delta_color="inverse",
+        help=METRIC_HELP["drawdown"],
+        border=True,
     )
     c[3].metric(
         "Daily turnover",
         f"{m.daily_turnover:.1%}",
         delta("daily_turnover", pct=True),
         delta_color="inverse",
+        help=METRIC_HELP["turnover"],
+        border=True,
     )
+    st.markdown(f"_{verdict(m)}_")
+
+
+def show_gate(reasons: list[str], passed: bool, canary_checked: bool) -> None:
+    if passed:
+        st.success(
+            "Passed the promotion gate: every check below is green.", icon=":material/check_circle:"
+        )
+    else:
+        st.error(
+            "Rejected by the promotion gate. See which checks failed below.",
+            icon=":material/block:",
+        )
+    rows = ["| Status | Check | Question | Result |", "|---|---|---|---|"]
+    for g in gate_checklist(reasons, canary_checked):
+        rows.append(f"| {STATUS_BADGE[g.passed]} | **{g.name}** | {g.question} | {g.detail} |")
+    st.markdown("\n".join(rows))
 
 
 # --------------------------------------------------------------------------- tabs
 
 
+def tab_start(ctx: AppContext) -> None:
+    st.markdown(INTRO)
+    st.markdown("#### How it works")
+    cols = st.columns(len(PIPELINE))
+    for col, (title, text) in zip(cols, PIPELINE, strict=True):
+        with col.container(border=True):
+            st.markdown(f"**{title}**")
+            st.caption(text)
+    st.markdown(
+        "The four gate checks: **better** than the champion, **not luck**, **new** "
+        "(not a copy of a live model), and **no peeking** at future data."
+    )
+    left, right = st.columns([3, 2])
+    with left:
+        st.markdown("#### How to use it")
+        st.markdown("\n".join(f"{i}. {step}" for i, step in enumerate(HOW_TO_USE, 1)))
+    with right:
+        st.markdown("#### Your progress")
+        steps = progress(ctx)
+        for step in steps:
+            st.markdown(f"{DONE_BADGE[step.done]} {step.title}")
+        todo = next_step(steps)
+        if todo:
+            st.info(f"**Next:** {todo}", icon=":material/arrow_forward:")
+        else:
+            st.success("All set. Keep experimenting in the Model lab.", icon=":material/task_alt:")
+    with st.expander("Glossary: the terms in plain words"):
+        st.markdown("\n".join(f"- **{term}**: {text}" for term, text in GLOSSARY.items()))
+
+
+def progress(ctx: AppContext) -> list[Any]:
+    from quant_loop.agent.runner import ContainerRunner
+
+    lab, loop = run_counts(ctx.memory)
+    return setup_steps(
+        has_champion=ctx.registry.champion() is not None,
+        sandbox_ready=ContainerRunner(ctx.agent_cfg.sandbox).available(),
+        engine=ctx.agent_cfg.sandbox.engine,
+        lab_runs=lab,
+        loop_runs=loop,
+        has_forecasts=has_forecasts(ctx),
+    )
+
+
 def tab_overview(ctx: AppContext) -> None:
+    st.caption(TAB_INTRO["overview"])
     champ = ctx.registry.champion()
     if champ is None:
-        st.info("No champion yet. Evaluate the frozen baselines to create one.")
+        st.info(
+            "No champion yet. Start by running the two reference models (Ridge and LightGBM) "
+            "on the honest walk-forward test. The better one becomes the champion that every "
+            "new idea has to beat. This takes about a minute.",
+            icon=":material/info:",
+        )
         if st.button("Run baselines", type="primary"):
             from quant_loop.pipeline import run_baselines
 
@@ -203,6 +322,7 @@ def tab_overview(ctx: AppContext) -> None:
             ),
             width="stretch",
         )
+        st.caption(CHART_HELP["growth"])
     with right:
         st.markdown("**Rolling 63-day rank IC**")
         ic = rolling_ic_frame(m, ctx.labeled).with_columns(pl.lit("rolling IC").alias("series"))
@@ -212,44 +332,61 @@ def tab_overview(ctx: AppContext) -> None:
             ),
             width="stretch",
         )
-    st.markdown("**Active models** (every candidate must be < 0.70 correlated with all of them)")
+        st.caption(CHART_HELP["rolling_ic"])
+    st.markdown("**Active models**")
+    st.caption(
+        "The champion plus earlier champions kept as challengers. A new idea must be less than "
+        "0.70 correlated with every one of them, so it adds something new."
+    )
     st.dataframe(active_models_frame(ctx.registry), hide_index=True, width="stretch")
     with st.expander("What does this model do? (plain language)", expanded=True):
         card = card_from_registry(ctx.registry, champ.name, ctx.cfg)
         st.altair_chart(weights_chart(card), width="stretch", height=110 + 34 * len(card.features))
+        st.caption(CHART_HELP["weights"])
         show_explanation(ctx, card)
 
 
 def tab_lab(ctx: AppContext) -> None:
-    st.markdown(
-        "Change the recipe, run a purged walk-forward backtest, and see what the **real "
-        "promotion gate** thinks. Every run here counts as a trial for the luck check."
-    )
+    st.caption(TAB_INTRO["lab"])
     with st.form("lab_form"):
-        st.markdown("**Signals**")
+        st.markdown("**1. Pick the signals** (hover the ? for what each one measures)")
         c = st.columns(5)
-        mom_on = c[0].checkbox("Momentum", True)
-        mom_lb = c[0].number_input("lookback", 20, 252, 60, key="mom_lb")
-        mom_skip = c[0].number_input("skip", 0, 21, 5, key="mom_skip")
-        rev_on = c[1].checkbox("Reversal", True)
-        rev_w = c[1].number_input("window", 1, 21, 5, key="rev_w")
-        vol_on = c[2].checkbox("Volatility", True)
-        vol_w = c[2].number_input("window", 5, 126, 20, key="vol_w")
-        dv_on = c[3].checkbox("Dollar volume", True)
-        dv_w = c[3].number_input("window", 5, 126, 20, key="dv_w")
-        am_on = c[4].checkbox("Illiquidity", True)
-        am_w = c[4].number_input("window", 5, 126, 20, key="am_w")
-        st.markdown("**Model and portfolio**")
+        mom_on = c[0].checkbox("Momentum", True, help=INPUT_HELP["momentum"])
+        mom_lb = c[0].number_input("lookback (days)", 20, 252, 60, key="mom_lb")
+        mom_skip = c[0].number_input("skip recent (days)", 0, 21, 5, key="mom_skip")
+        rev_on = c[1].checkbox("Short-term reversal", True, help=INPUT_HELP["reversal"])
+        rev_w = c[1].number_input("window (days)", 1, 21, 5, key="rev_w")
+        vol_on = c[2].checkbox("Volatility", True, help=INPUT_HELP["volatility"])
+        vol_w = c[2].number_input("window (days)", 5, 126, 20, key="vol_w")
+        dv_on = c[3].checkbox("Trading volume", True, help=INPUT_HELP["dollar_volume"])
+        dv_w = c[3].number_input("window (days)", 5, 126, 20, key="dv_w")
+        am_on = c[4].checkbox("Illiquidity", True, help=INPUT_HELP["amihud"])
+        am_w = c[4].number_input("window (days)", 5, 126, 20, key="am_w")
+        st.markdown("**2. Pick the model and how the paper portfolio trades**")
         m1, m2, m3 = st.columns(3)
-        kind = m1.radio("Model", ["ridge", "lightgbm"], horizontal=True)
-        alpha = m1.select_slider("Ridge alpha", [0.1, 1.0, 10.0, 100.0, 1000.0], 10.0)
-        n_est = m2.slider("LightGBM trees", 50, 500, 200, 50)
-        leaves = m2.slider("LightGBM leaves", 4, 63, 15)
-        lr = m2.select_slider("LightGBM learning rate", [0.01, 0.03, 0.05, 0.1], 0.03)
-        cost = m3.slider("Cost (bps per side)", 0.0, 20.0, 7.0, 0.5)
-        quant = m3.slider("Long/short bucket", 0.05, 0.5, 0.2, 0.05)
-        rebal = m3.slider("Rebalance every N days", 1, 21, 5)
-        submitted = st.form_submit_button("Run walk-forward", type="primary")
+        kind = m1.radio("Model", ["ridge", "lightgbm"], horizontal=True, help=INPUT_HELP["model"])
+        alpha = m1.select_slider(
+            "Ridge: caution (alpha)",
+            [0.1, 1.0, 10.0, 100.0, 1000.0],
+            10.0,
+            help=INPUT_HELP["alpha"],
+        )
+        n_est = m2.slider("LightGBM: trees", 50, 500, 200, 50, help=INPUT_HELP["trees"])
+        leaves = m2.slider("LightGBM: leaves per tree", 4, 63, 15, help=INPUT_HELP["leaves"])
+        lr = m2.select_slider(
+            "LightGBM: learning rate",
+            [0.01, 0.03, 0.05, 0.1],
+            0.03,
+            help=INPUT_HELP["learning_rate"],
+        )
+        cost = m3.slider(
+            "Trading cost (bps per trade)", 0.0, 20.0, 7.0, 0.5, help=INPUT_HELP["cost"]
+        )
+        quant = m3.slider(
+            "Share bought / sold short", 0.05, 0.5, 0.2, 0.05, help=INPUT_HELP["quantile"]
+        )
+        rebal = m3.slider("Update portfolio every N days", 1, 21, 5, help=INPUT_HELP["rebalance"])
+        submitted = st.form_submit_button("Run test", type="primary")
     if submitted:
         spec = LabSpec(
             momentum=(int(mom_lb), int(mom_skip)) if mom_on and mom_lb > mom_skip else None,
@@ -267,10 +404,10 @@ def tab_lab(ctx: AppContext) -> None:
             rebalance_every_days=int(rebal),
         )
         try:
-            with st.spinner("Fitting one model per walk-forward fold..."):
+            with st.spinner("Training and testing period by period (about 10-60 seconds)..."):
                 st.session_state["lab"] = run_lab(ctx, spec)
         except (ValueError, RuntimeError) as exc:
-            st.error(str(exc), icon="🚫")
+            st.error(str(exc), icon=":material/error:")
     lab = st.session_state.get("lab")
     if lab is None:
         return
@@ -281,39 +418,44 @@ def tab_lab(ctx: AppContext) -> None:
     if lab.champion is not None:
         series["champion"] = lab.champion
     domain = list(series)
-    st.markdown("**Growth of 1 after costs: this model vs champion (same cost assumptions)**")
+    st.markdown("**Growth of 1 after costs: this model vs champion**")
     st.altair_chart(
         line_chart(equity_frame(series), "growth_of_1", "growth of 1", domain),
         width="stretch",
     )
+    st.caption(CHART_HELP["compare"])
     rep = lab.report
-    if rep.passed_gate:
-        st.success("Passed every promotion gate.", icon="✅")
-    else:
-        st.error(
-            "Rejected by the promotion gate:\n\n- " + "\n- ".join(rep.rejection_reasons), icon="⛔"
-        )
+    show_gate(list(rep.rejection_reasons), rep.passed_gate, canary_checked=False)
+    with st.expander("Technical details of the verdict"):
+        st.markdown("\n".join(f"- {r}" for r in rep.rejection_reasons) or "No rejections.")
     st.caption(
         f"Deflated Sharpe p-value {rep.deflated_sharpe_pvalue:.3f} (needs < 0.05) · "
         f"max correlation with live models {rep.max_corr_with_live:.2f} (needs < 0.70)"
     )
     b1, b2 = st.columns(2)
-    if b1.button("Log run to MLflow"):
+    if b1.button("Save this run", help="Keep it in the MLflow experiment log for later."):
         run_id = save_lab(ctx, lab, promote=False)
-        st.toast(f"Logged run {run_id[:8]}")
-    if b2.button("Promote to champion", disabled=not rep.passed_gate, type="primary"):
+        st.toast(f"Saved run {run_id[:8]}")
+    if b2.button(
+        "Promote to champion",
+        disabled=not rep.passed_gate,
+        type="primary",
+        help="Only models that pass every check can be promoted.",
+    ):
         save_lab(ctx, lab, promote=True)
         st.toast("Promoted")
     with st.expander("Plain-language explanation", expanded=True):
         st.altair_chart(
             weights_chart(lab.card), width="stretch", height=110 + 34 * len(lab.card.features)
         )
+        st.caption(CHART_HELP["weights"])
         show_explanation(ctx, lab.card)
 
 
 def tab_loop(ctx: AppContext) -> None:
     from quant_loop.agent.runner import ContainerRunner
 
+    st.caption(TAB_INTRO["loop"])
     container = ContainerRunner(ctx.agent_cfg.sandbox)
     available = container.available()
     p = ctx.agent_cfg.proposer
@@ -328,7 +470,7 @@ def tab_loop(ctx: AppContext) -> None:
         st.warning(
             f"Build the sandbox image first: `{ctx.agent_cfg.sandbox.engine} build -f "
             f"Containerfile.sandbox -t {ctx.agent_cfg.sandbox.image} .`",
-            icon="⚠️",
+            icon=":material/warning:",
         )
         unsafe = st.checkbox("Run WITHOUT isolation (unsafe local runner, trusted demo only)")
     n = st.number_input("Iterations", 1, 50, 3)
@@ -348,8 +490,9 @@ def tab_loop(ctx: AppContext) -> None:
         lines: list[str] = []
 
         def on_event(o: IterationOutcome) -> None:
-            why = f": {o.reasons[0][:140]}" if o.reasons else ""
-            lines.append(f"- `#{o.iteration}` **{o.candidate}**: {o.status} ({o.stage}){why}")
+            why = f": {plain_reason(o.reasons[0])[:140]}" if o.reasons else ""
+            plain = STATUS_HELP.get(o.status, o.status)
+            lines.append(f"- `#{o.iteration}` **{o.candidate}**: {o.status}, {plain}{why}")
             log.markdown("\n".join(lines))
 
         with st.spinner("Running..."):
@@ -369,6 +512,15 @@ def tab_loop(ctx: AppContext) -> None:
         f"**Experiment memory** ({ctx.memory.count()} entries, "
         f"{ctx.memory.n_trials()} trials counted by the luck check)"
     )
+    with st.expander("What the statuses and stages mean"):
+        st.markdown("\n".join(f"- **{k}**: {v}" for k, v in STATUS_HELP.items()))
+        st.markdown("Stages: " + " · ".join(f"`{k}` {v}" for k, v in STAGE_HELP.items()))
+    if not mem.height:
+        st.info(
+            "No experiments yet. Press **Run research loop** above, or run a test in the "
+            "Model lab. Every attempt, good or bad, is recorded here and can't be edited.",
+            icon=":material/info:",
+        )
     if mem.height:
         counts = mem.group_by("status").len().sort("len", descending=True)
         st.altair_chart(
@@ -391,7 +543,7 @@ def tab_loop(ctx: AppContext) -> None:
         if row["hypothesis"]:
             st.markdown(f"_Hypothesis:_ {row['hypothesis']}")
         for r in row["reasons"]:
-            st.markdown(f"- {r}")
+            st.markdown(f"- {plain_reason(r)} _({r})_")
         st.code(row["code"] or "(no code)", language="python")
 
 
@@ -401,6 +553,7 @@ def tab_shadow(ctx: AppContext) -> None:
     from quant_loop.production.inference import ShadowInference, ShadowInferenceError
     from quant_loop.production.monitor import run_monitoring
 
+    st.caption(TAB_INTRO["shadow"])
     st.markdown("Shadow mode writes forecasts to local files only. **No orders are placed.**")
     container = ContainerRunner(ctx.agent_cfg.sandbox)
     inf = ShadowInference(
@@ -414,8 +567,12 @@ def tab_shadow(ctx: AppContext) -> None:
         try:
             st.session_state["forecast"] = inf.forecast(ctx.panel)
         except ShadowInferenceError as exc:
-            st.error(str(exc), icon="🚫")
+            st.error(str(exc), icon=":material/error:")
     fc = st.session_state.get("forecast")
+    if fc is None:
+        st.caption(
+            "No forecast shown yet. Press the button to rank today's stocks with the champion."
+        )
     if fc is not None:
         st.markdown(f"**{fc.height} forecasts for {fc['date'][0]}** from `{fc['model'][0]}`")
         c1, c2 = st.columns(2)
@@ -429,8 +586,18 @@ def tab_shadow(ctx: AppContext) -> None:
         c2.dataframe(
             fc.filter(pl.col("bucket") == "short").sort("prediction").select(cols), hide_index=True
         )
+        st.caption(
+            "Long bucket: stocks the model expects to beat the average over the next 5 days. "
+            "Short bucket: stocks it expects to lag. `prediction` is the model's score; "
+            "`rank_pct` is the stock's place in today's ranking (1.0 = top)."
+        )
     st.divider()
-    st.markdown("**Health check** (rolling rank IC of stored forecasts + PSI feature drift)")
+    st.markdown("**Health check**")
+    st.caption(
+        "Compares the stored forecasts with what actually happened (rolling ranking skill), "
+        "and checks whether recent data looks different from the reference period (drift). "
+        "Pick the end of the reference period: the data the model is considered to know."
+    )
     dates = ctx.panel["date"].unique().sort()
     default_ref = dates[max(0, len(dates) - 64)]
     ref_end = st.date_input(
@@ -448,13 +615,14 @@ def tab_shadow(ctx: AppContext) -> None:
                 ctx.workspace / ctx.monitoring.shadow.output_dir / "alerts.jsonl",
             )
         except (RuntimeError, ShadowInferenceError) as exc:
-            st.error(str(exc), icon="🚫")
+            st.error(str(exc), icon=":material/error:")
             return
         if not report.alerts:
-            st.success("Healthy: no drift or performance alerts.", icon="✅")
+            st.success("Healthy: no drift or performance alerts.", icon=":material/check_circle:")
         for a in report.alerts:
             (st.error if a.level == "critical" else st.warning)(
-                f"{a.level.upper()}: {a.message}", icon="🚨" if a.level == "critical" else "⚠️"
+                f"{a.level.upper()}: {a.message}",
+                icon=":material/report:" if a.level == "critical" else ":material/warning:",
             )
         st.dataframe(
             pl.DataFrame({"feature": list(report.psi), "psi": list(report.psi.values())}),
@@ -467,7 +635,7 @@ def tab_shadow(ctx: AppContext) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="quant-loop", page_icon="📈", layout="wide")
+    st.set_page_config(page_title="quant-loop", page_icon=":material/monitoring:", layout="wide")
     st.title("quant-loop")
     st.caption(
         "Research only. Not financial advice. Results on synthetic data say nothing "
@@ -475,22 +643,41 @@ def main() -> None:
     )
     with st.sidebar:
         st.header("Settings")
-        config_dir = st.text_input("Config directory", CONFIG_DIR)
-        registry_dir = st.text_input("Registry directory", REGISTRY_DIR)
-        workspace = st.text_input("Workspace", WORKSPACE)
         st.toggle(
             "Explain with local LLM (Ollama/vLLM)",
             key="use_llm",
-            help="Uses the proposer endpoint in agent.yaml; falls back to the built-in "
-            "template if unreachable or if the reply invents numbers.",
+            help="Rewrites the explanations with your local model (set in configs/agent.yaml). "
+            "Needs Ollama running. Falls back to the built-in text if the model is unreachable "
+            "or its reply invents numbers.",
         )
-        if st.button("Reload data"):
-            get_context.clear()
+        with st.expander("Advanced"):
+            config_dir = st.text_input("Config directory", CONFIG_DIR)
+            registry_dir = st.text_input("Registry directory", REGISTRY_DIR)
+            workspace = st.text_input("Workspace", WORKSPACE)
+            if st.button("Reload data", help="Re-read configs and data from disk."):
+                get_context.clear()
+        st.divider()
+        st.markdown(":material/help: **Help**")
+        st.caption(
+            "New here? Open the **Start here** tab for a 2-minute introduction and a glossary. "
+            "Hover any :material/help: icon next to a number or setting for a plain-words "
+            "explanation."
+        )
     if not Path(config_dir).is_dir():
-        st.error(f"Config directory {config_dir!r} not found.", icon="🚫")
+        st.error(f"Config directory {config_dir!r} not found.", icon=":material/error:")
         return
     ctx = get_context(config_dir, registry_dir, workspace)
-    t1, t2, t3, t4 = st.tabs(["Overview", "Model lab", "Research loop", "Shadow & monitoring"])
+    t0, t1, t2, t3, t4 = st.tabs(
+        [
+            ":material/flag: Start here",
+            ":material/leaderboard: Overview",
+            ":material/science: Model lab",
+            ":material/smart_toy: Research loop",
+            ":material/visibility: Shadow & monitoring",
+        ]
+    )
+    with t0:
+        tab_start(ctx)
     with t1:
         tab_overview(ctx)
     with t2:

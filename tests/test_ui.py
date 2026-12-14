@@ -59,22 +59,60 @@ def test_app_end_to_end(env_dirs: dict[str, Path], monkeypatch: pytest.MonkeyPat
     at = _app(env_dirs, monkeypatch)
     at.run()
     assert not at.exception, at.exception
-    assert [t.label for t in at.tabs] == [
-        "Overview", "Model lab", "Research loop", "Shadow & monitoring",
+    assert [t.label.split(": ", 1)[-1] for t in at.tabs] == [
+        "Start here", "Overview", "Model lab", "Research loop", "Shadow & monitoring",
     ]  # fmt: skip
+    # 0. start page: introduction, progress checklist pointing at the first step, glossary
+    page = "\n".join(md.value for md in at.markdown)
+    assert "research lab for stock-ranking ideas" in page
+    assert "Your progress" in page
+    assert any("Run baselines" in i.value for i in at.info)
     # 1. no champion yet -> run baselines from the overview tab
     next(b for b in at.button if b.label == "Run baselines").click().run()
     assert not at.exception, at.exception
     labels = [m.label for m in at.metric]
     assert {"OOS rank IC", "Net Sharpe", "Max drawdown", "Daily turnover"} <= set(labels)
     assert any("What it does" in md.value for md in at.markdown)
+    assert any(md.value.startswith("_In plain words:") for md in at.markdown)
     # 2. model lab: run a walk-forward with default settings
-    next(b for b in at.button if b.label == "Run walk-forward").click().run()
+    next(b for b in at.button if b.label == "Run test").click().run()
     assert not at.exception, at.exception
     assert any("promotion gate" in e.value for e in [*at.error, *at.success])
+    gate_table = next(md.value for md in at.markdown if "| Status | Check |" in md.value)
+    for check in ("Better", "Not luck", "New", "No peeking", "Within limits"):
+        assert f"**{check}**" in gate_table
     # 3. shadow forecast + health check
     next(b for b in at.button if b.label == "Generate latest shadow forecast").click().run()
     assert not at.exception, at.exception
     assert any("forecasts for" in md.value for md in at.markdown)
     next(b for b in at.button if b.label == "Run health check").click().run()
     assert not at.exception, at.exception
+
+
+def test_guide_gate_checklist_and_progress() -> None:
+    from quant_loop.ui.guide import GLOSSARY, gate_checklist, next_step, setup_steps
+
+    checks = {
+        c.name: c
+        for c in gate_checklist(
+            [
+                "OOS IC 0.0100 does not beat baseline 0.0200 (+0.0)",
+                "deflated Sharpe p-value 0.4000 >= 0.05 (n_trials=7)",
+                "costs of 1.0 bps/side are outside the gate's 5.0-10.0 range",
+            ],
+            canary_checked=False,
+        )
+    }
+    assert checks["Better"].passed is False
+    assert "did not beat the current model" in checks["Better"].detail
+    assert checks["Not luck"].passed is False
+    assert checks["New"].passed is True
+    assert checks["No peeking"].passed is None
+    assert "unrealistic trading costs" in checks["Within limits"].detail
+    assert all(c.passed for c in gate_checklist([]))
+
+    steps = setup_steps(True, False, "podman", lab_runs=2, loop_runs=0, has_forecasts=False)
+    assert [s.done for s in steps] == [True, True, False, False, False]
+    assert "podman build" in (next_step(steps) or "")
+    assert next_step(setup_steps(True, True, "docker", 1, 1, True)) is None
+    assert "Sharpe ratio" in GLOSSARY
