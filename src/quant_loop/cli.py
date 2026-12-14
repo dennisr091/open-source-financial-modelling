@@ -207,6 +207,55 @@ def _publish(args: argparse.Namespace) -> int:
     return 0
 
 
+def _serve(args: argparse.Namespace) -> int:
+    from quant_loop.agent.config import AgentConfig
+    from quant_loop.agent.runner import ContainerRunner
+    from quant_loop.data.adapters import fetch_yfinance
+    from quant_loop.pipeline import Configs, load_panel
+    from quant_loop.production.inference import ShadowInference
+    from quant_loop.production.monitor import MonitoringConfig
+    from quant_loop.production.publish import PublishError, SurTarget
+    from quant_loop.production.serve import ModelRunner, ModelRunServer, SurClient
+    from quant_loop.registry.store import ModelRegistry
+
+    if args.interval < 5:
+        print("[serve] --interval must be at least 5 seconds")
+        return 2
+    cfg = Configs.load(args.config_dir)
+    if cfg.universe.source.kind == "synthetic":
+        print("[serve] refused: the data source is synthetic; its symbols are not real tickers")
+        return 2
+    try:
+        target = SurTarget.from_env()
+    except PublishError as exc:
+        print(f"[serve] {exc}")
+        return 2
+    mon = MonitoringConfig.from_yaml(args.config_dir / "monitoring.yaml")
+    agent_cfg = AgentConfig.from_yaml(args.config_dir / "agent.yaml")
+    registry = ModelRegistry(args.registry)
+    container = ContainerRunner(agent_cfg.sandbox)
+    inference = ShadowInference(
+        registry,
+        mon.shadow.output_dir,
+        runner=container if container.available() else None,
+        filters=cfg.universe.filters,
+        quantile=mon.shadow.quantile,
+    )
+    source = "yahoo" if cfg.universe.source.kind == "yfinance" else cfg.universe.source.kind
+    runner = ModelRunner(registry, inference, lambda: load_panel(cfg.universe), fetch_yfinance,
+                         source=source)  # fmt: skip
+    server = ModelRunServer(SurClient(target), runner, interval=args.interval)
+    print(
+        f"[serve] polling {target.url} every {args.interval:g}s for model runs "
+        "(research only, no orders; Ctrl-C stops)"
+    )
+    try:
+        server.serve(once=args.once)
+    except KeyboardInterrupt:
+        print("[serve] stopped")
+    return 0
+
+
 def _ui(args: argparse.Namespace) -> int:
     import os
     import subprocess
@@ -273,6 +322,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     pub.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
     pub.add_argument("--dry-run", action="store_true", help="print the payload, send nothing")
 
+    srv = sub.add_parser(
+        "serve", help="run models for tickers requested from Sur (SUR_URL, SUR_SIGNALS_TOKEN)"
+    )
+    srv.add_argument("--config-dir", type=Path, default=Path("configs"))
+    srv.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
+    srv.add_argument("--interval", type=float, default=60.0, help="seconds between polls")
+    srv.add_argument("--once", action="store_true", help="poll once, answer, and exit")
+
     ui = sub.add_parser("ui", help="open the local web interface (needs the 'ui' extra)")
     ui.add_argument("--config-dir", type=Path, default=Path("configs"))
     ui.add_argument("--registry", type=Path, default=Path("artifacts/registry"))
@@ -290,6 +347,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _shadow(args)
     if args.command == "publish":
         return _publish(args)
+    if args.command == "serve":
+        return _serve(args)
     if args.command == "ui":
         return _ui(args)
     parser.print_help()
