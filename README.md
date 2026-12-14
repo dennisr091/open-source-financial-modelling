@@ -42,7 +42,7 @@ quant-loop enforces a strict boundary between two zones:
      │                         validator.py (AST checks)
      │                                     ▼
      │                 runner.py: podman --network=none --read-only
-     │                   (core mounted :ro, snapshot :ro, no vault)
+     │                (inputs prepared by host :ro, no snapshot, no vault)
      │                                     ▼  feature values only
      │   ┌──────────────────────── immutable core ────────────────────────┐
      └───│ data_pit → splitter (purged WF) → backtest (net of costs)      │
@@ -52,6 +52,8 @@ quant-loop enforces a strict boundary between two zones:
                      registry/store.py (MLflow champion/challenger)
                                          ▼
                      production/inference.py (shadow) + monitor.py (IC, PSI)
+                                         ▼
+                     explain/ (plain-language model card) + ui/ (Streamlit)
 ```
 
 ### Data contract
@@ -81,15 +83,23 @@ Long-format Parquet, one row per `(symbol, date)`:
 
 ## Quickstart
 
-Requires Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/).
+Requires Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/). On macOS, LightGBM also needs
+the OpenMP runtime (`brew install libomp`). Without it, quant-loop warns and runs with Ridge
+only.
+
+Clone the repository, create `.venv` with all dependencies, check the setup, and run the
+checks:
 
 ```bash
 git clone https://github.com/dennisr091/open-source-financial-modelling.git quant-loop
 cd quant-loop
-uv sync                       # creates .venv with runtime + dev dependencies
-uv run quant-loop doctor      # validates configs, detects podman/docker
+uv sync --extra ui
+uv run quant-loop doctor
 uv run ruff check . && uv run mypy src/ && uv run pytest -v
 ```
+
+The command blocks in this README have no inline `#` comments, so they paste safely into
+zsh, the default macOS shell.
 
 The optional public-data hooks are **not** survivorship-bias-free, and using them emits a
 `SurvivorshipBiasWarning`:
@@ -100,23 +110,97 @@ uv sync --extra public-data
 
 ### Local LLM (optional, for the autonomous loop)
 
+Pull any open-weights coding model, then set `proposer.kind: openai_compatible` in
+`configs/agent.yaml`:
+
 ```bash
-ollama pull qwen2.5-coder:7b      # or any open-weights coding model
-# then set proposer.kind: openai_compatible in configs/agent.yaml
+ollama pull qwen2.5-coder:7b
 ```
 
 CI uses a deterministic mock proposer and never needs an LLM.
 
+### Run the pipeline
+
+Run the frozen baselines (a walk-forward test of Ridge and LightGBM; the better one
+becomes champion), then write the latest shadow forecasts (no orders) and run a health
+check:
+
+```bash
+uv run quant-loop baseline
+uv run quant-loop shadow
+```
+
+The research loop (propose, validate, sandbox, canary, gate) needs a container engine.
+Build the sandbox image once with rootless Podman (the default):
+
+```bash
+podman build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
+uv run quant-loop loop --iterations 7
+```
+
+On macOS, install Podman with `brew install podman`, then run `podman machine init` and
+`podman machine start`. With Docker Desktop instead, build with `docker build` (same
+arguments) and run the loop with the engine set to Docker:
+
+```bash
+docker build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
+QUANT_LOOP_SANDBOX_ENGINE=docker uv run quant-loop loop --iterations 7
+```
+
+Each run is logged to a local MLflow store under `artifacts/registry/` (telemetry disabled). Browse it with
+`uv run mlflow ui --backend-store-uri sqlite:///artifacts/registry/mlflow.db`.
+
+### Interface and plain-language explanations
+
+Start the interface. It opens http://127.0.0.1:8501 and is reachable only from your
+machine:
+
+```bash
+uv sync --extra ui
+uv run quant-loop ui
+```
+
+The interface has five tabs:
+
+- **Start here:** a short introduction to what quant-loop does, how the pipeline works
+  (data, signals, model, honest test, gate), how to use it step by step, a progress
+  checklist that tells you the next step, and a glossary of terms in plain language.
+- **Overview:** the champion's out-of-sample equity curve, rolling IC, the active models,
+  and a plain-language explanation of what the model does.
+- **Model lab:** pick signals and windows, choose Ridge or LightGBM, set costs and
+  rebalancing, then run a purged walk-forward test against the real promotion gate. Each
+  lab run counts as a trial for the deflated-Sharpe luck check, so a lab can't be used to
+  p-hack. You can promote a model only if it passed the gate.
+- **Research loop:** run the sandboxed loop and browse the experiment memory.
+- **Shadow & monitoring:** the latest long/short buckets and a drift and IC health check.
+
+Every number and setting has a ? tooltip that explains it in plain words. Gate verdicts are
+shown as a checklist (better, not luck, new, no peeking, within limits) so you can see
+which check failed and why. The dark theme in `.streamlit/config.toml` follows the
+ui-ux-pro-max guidance for data dashboards: high-contrast text, status shown with an icon
+and a label as well as color, and chart lines that also differ in dash style.
+
+The **interpreter** (`quant_loop.explain`) turns the model's maths (coefficients or
+importances, IC, Sharpe, drawdown, turnover, cost drag and gate verdict) into plain
+English. It uses a deterministic template by default. Turn on "Explain with local LLM" in
+the sidebar to have your Ollama/vLLM model rewrite it. The interpreter gives the LLM only
+the fact sheet, and falls back to the template if the rewrite contains any number that
+isn't in the facts.
+
 ## Roadmap
 
 - [x] **Phase 1:** open-source scaffold, CI, configs, governance docs
-- [ ] **Phase 2:** synthetic data generator, PIT loader, purged splitter, backtester,
+- [x] **Phase 2:** synthetic data generator, PIT loader, purged splitter, backtester,
   gatekeeper, plus leakage, splitter and gate tests
-- [ ] **Phase 3:** frozen baselines (momentum, volatility, liquidity; Ridge and
+- [x] **Phase 3:** frozen baselines (momentum, volatility, liquidity; Ridge and
   LightGBM) and an MLflow registry
-- [ ] **Phase 4:** sandboxed autonomous loop (validator, memory, runner, proposer,
+- [x] **Phase 4:** sandboxed autonomous loop (validator, memory, runner, proposer,
   `Containerfile.sandbox`)
-- [ ] **Phase 5:** shadow-mode inference, plus drift monitoring (rolling rank IC and PSI)
+- [x] **Phase 5:** shadow-mode inference, plus drift monitoring (rolling rank IC and PSI)
+- [x] **Phase 6:** plain-language model interpreter (template, or an optional local LLM
+  with a hallucination guard) and a local Streamlit interface
+- [ ] Next: real-data adapters with delisting coverage, fundamentals with filing-date PIT,
+  and multi-horizon targets
 
 ## Contributing
 

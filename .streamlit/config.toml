@@ -1,0 +1,18 @@
+[browser]
+gatherUsageStats = false
+
+[server]
+address = "127.0.0.1"
+
+# Dark "Swiss minimal" dashboard theme (slate surfaces, 1px borders), following the
+# ui-ux-pro-max design-system recommendation for a fintech analytics tool. Primary actions
+# are blue, not green, because green is reserved for "passed" status in this app.
+[theme]
+base = "dark"
+primaryColor = "#2563EB"
+backgroundColor = "#020617"
+secondaryBackgroundColor = "#0E1223"
+textColor = "#F8FAFC"
+borderColor = "#334155"
+baseRadius = "small"
+showWidgetBorder = true

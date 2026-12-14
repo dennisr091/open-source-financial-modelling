@@ -46,3 +46,26 @@ jobs:
 
       - name: Pytest (incl. leakage canary tests)
         run: uv run pytest -v
+
+  sandbox:
+    name: container sandbox (docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Build sandbox image
+        run: docker build -f Containerfile.sandbox -t localhost/quant-loop-sandbox:0.1 .
+
+      - name: Sync dependencies
+        run: uv sync
+
+      - name: Sandbox escape and timeout tests
+        env:
+          QUANT_LOOP_SANDBOX_ENGINE: docker
+        run: uv run pytest -v -m sandbox tests/test_runner.py

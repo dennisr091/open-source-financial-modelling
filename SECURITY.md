@@ -61,8 +61,10 @@ Each candidate runs in a fresh container:
 - `--cap-drop=ALL` and `--security-opt=no-new-privileges`.
 - `--memory`, `--cpus`, `--pids-limit` caps, plus a host-side wall-clock timeout that
   kills the container.
-- Mounts: core source `:ro`, a single point-in-time snapshot `:ro`, the candidate file `:ro`,
-  and one empty output directory. **`data/vault_holdout/` is never mounted.**
+- Mounts: the minimal `quant_loop` sandbox entrypoint `:ro`, the candidate file `:ro`, a
+  directory of host-prepared point-in-time inputs `:ro` (the real panel plus the canary's
+  perturbed copies), and one empty output directory. **No snapshot directory and no
+  `data/vault_holdout/` are ever mounted.**
 - The container only emits feature values. All evaluation, backtesting and gating run on
   the host in the trusted core.
 
@@ -70,6 +72,8 @@ Each candidate runs in a fresh container:
 
 - **Future-perturbation canary.** Candidate features are recomputed with every row after
   several random cutoffs mutated. Any change on or before a cutoff rejects the candidate.
+  The host builds the perturbed inputs and compares the outputs, so the candidate can't
+  tell which input is the real one or tamper with the comparison.
 - **Core integrity.** Core file hashes are recorded at loop start and re-checked on every
   iteration. The loop aborts on any mismatch.
 - **Multiple-testing control.** The Deflated Sharpe Ratio uses the cumulative trial count
